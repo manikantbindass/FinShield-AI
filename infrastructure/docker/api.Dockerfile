@@ -12,7 +12,8 @@ RUN python -m venv /opt/venv \
 
 FROM python:3.12-slim
 ENV PATH="/opt/venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
+RUN apt-get update && apt-get upgrade -y \
+    && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/* && groupadd -g 10001 finshield \
     && useradd -u 10001 -g finshield --no-create-home finshield
 WORKDIR /app
