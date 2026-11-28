@@ -1,0 +1,13 @@
+.git
+.env*
+.venv*
+**/__pycache__
+**/node_modules
+**/.next
+**/playwright-report
+**/test-results
+**/*.egg-info
+*.db
+.coverage
+ml/datasets/generated
+ml/models/*.joblib

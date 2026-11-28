@@ -1,0 +1,20 @@
+{
+  "title": "FinShield API",
+  "uid": "finshield-api",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "panels": [
+    {
+      "id": 1, "title": "Requests per second", "type": "timeseries",
+      "gridPos": {"x": 0, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "finshield-prometheus"},
+      "targets": [{"expr": "sum by (route) (rate(finshield_http_requests_total[5m]))", "refId": "A"}]
+    },
+    {
+      "id": 2, "title": "P95 latency (seconds)", "type": "timeseries",
+      "gridPos": {"x": 12, "y": 0, "w": 12, "h": 8},
+      "datasource": {"type": "prometheus", "uid": "finshield-prometheus"},
+      "targets": [{"expr": "histogram_quantile(0.95, sum by (route, le) (rate(finshield_http_duration_seconds_bucket[5m])))", "refId": "A"}]
+    }
+  ]
+}

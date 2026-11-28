@@ -1,0 +1,360 @@
+"use client";
+
+import { useState, type FormEvent, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowDownToLine, ArrowRight, ExternalLink, Plus, Search } from "lucide-react";
+import { z } from "zod";
+import { api, type Profile } from "@/lib/api";
+import { Badge, Empty } from "@/components/dashboard";
+import { NetworkDiagram, type Network } from "@/components/network";
+import { Button } from "@/components/ui/button";
+
+type Row = Record<string, unknown> & { id: string };
+type Column = { key: string; label: string; render?: (row: Row) => ReactNode };
+type ControlField = { name: string; label: string; kind?: string; values?: { value: string; label: string }[]; optional?: boolean };
+const choice = (...values: string[]) => values.map((value) => ({ value, label: value.replaceAll("_", " ") }));
+const descriptions: Record<string, string> = {
+  fraud: "Review transaction scores and the factors behind them.",
+  networks: "Inspect connected accounts, transfer patterns, and shared infrastructure.",
+  investigations: "Build evidence-based case reports and route them for review.",
+  regulatory: "Search indexed guidance and trace answers to source passages.",
+  compliance: "Map requirements to controls, verify evidence, and document remediation.",
+  cyber: "Review authentication and endpoint signals from synthetic telemetry.",
+  governance: "Track documented model limitations, review decisions, and mitigations.",
+  models: "Inspect fraud model versions, benchmark results, and lifecycle decisions.",
+  alerts: "Triage events flagged by the fraud and cyber engines.",
+  audit: "Review recorded authentication and workspace changes.",
+  reports: "Review and export aggregate risk measures.",
+  administration: "Provision workspace users and manage their access.",
+};
+
+const idColumn: Column = { key: "id", label: "Reference", render: ({ id }) => <code className="short-id" title={id}>{id.slice(0, 8)}</code> };
+const badgeColumn = (key: string, label: string): Column => ({ key, label, render: (row) => row[key] ? <Badge value={String(row[key])} /> : "—" });
+const cell = (value: unknown) => value === null || value === undefined ? "—" :
+  typeof value === "boolean" ? (value ? "Yes" : "No") : typeof value === "object" ? JSON.stringify(value) : String(value);
+const dated = (key: string, label: string): Column => ({ key, label, render: (row) => {
+  const value = row[key];
+  return typeof value === "string" ? new Date(/(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? value : value + "Z")
+    .toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" }) : "—";
+} });
+
+function Table({ rows, columns, action }: { rows: Row[]; columns: Column[]; action?: (row: Row) => ReactNode }) {
+  if (!rows.length) return <Empty>No records found.</Empty>;
+  return <div className="table-scroll"><table><thead><tr>
+    {columns.map(({ key, label }) => <th key={key}>{label}</th>)}{action && <th>Action</th>}
+  </tr></thead><tbody>{rows.map((row) => <tr key={row.id}>
+    {columns.map(({ key, render }) => <td key={key}>{render ? render(row) : cell(row[key])}</td>)}
+    {action && <td>{action(row)}</td>}
+  </tr>)}</tbody></table></div>;
+}
+
+function Panel({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+  return <section className="panel section-panel"><div className="panel-head"><div><h2>{title}</h2>{description && <p>{description}</p>}</div></div>{children}</section>;
+}
+
+function useData<T>(path: string, profile: Profile) {
+  return useQuery({ queryKey: ["data", profile.org_id, path], queryFn: () => api<T>(path) });
+}
+
+function useWrite(profile: Profile) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ path, body, method = "POST" }: { path: string; body?: unknown; method?: string }) => api(path, { method, body, profile }),
+    onSuccess: () => { void client.invalidateQueries({ queryKey: ["data", profile.org_id] });
+      void client.invalidateQueries({ queryKey: ["dashboard", profile.org_id] }); },
+  });
+}
+
+function Read<T>({ path, profile, children }: { path: string; profile: Profile; children: (data: T) => ReactNode }) {
+  const query = useData<T>(path, profile);
+  if (query.isPending) return <Empty>Loading…</Empty>;
+  if (query.error) return <Empty><p role="alert">{query.error.message}</p><Button variant="outline" onClick={() => query.refetch()}>Retry</Button></Empty>;
+  return children(query.data);
+}
+
+function Form({ title, fields, submit, busy }: {
+  title: string; fields: ControlField[]; submit: (data: FormData) => void; busy: boolean;
+}) {
+  return <details className="form-disclosure"><summary><Plus size={16} />{title}</summary>
+    <form className="inline-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault(); submit(new FormData(event.currentTarget));
+    }}>
+      {fields.map(({ name, label, kind = "text", values, optional }) => <label key={name}>{label}
+        {values ? <select name={name} required={!optional}><option value="">Choose…</option>
+          {values.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select> :
+          kind === "textarea" ? <textarea name={name} maxLength={2000} required={!optional} /> :
+          kind === "file" ? <input name={name} type="file" accept=".txt,.pdf,text/plain,application/pdf" required={!optional} /> :
+          <input name={name} type={kind} min={kind === "number" ? 0 : undefined} max={kind === "number" ? 100 : undefined}
+            autoComplete={kind === "password" ? "new-password" : undefined} minLength={kind === "password" ? 14 : undefined}
+            required={!optional} />}
+      </label>)}
+      <Button type="submit" disabled={busy}>{busy ? "Saving…" : title}</Button>
+    </form>
+  </details>;
+}
+
+function Message({ mutation }: { mutation: ReturnType<typeof useWrite> }) {
+  return mutation.error ? <p className="notice error" role="alert">{mutation.error.message}</p> :
+    mutation.isSuccess ? <p className="notice" role="status">Changes saved.</p> : null;
+}
+
+function ScoreExplorer({ profile, fraud }: { profile: Profile; fraud: boolean }) {
+  const [before, setBefore] = useState<string[]>([]);
+  const path = fraud ? "/fraud/transactions" : "/cyber/events";
+  const cursor = before.at(-1);
+  const write = useWrite(profile);
+  const columns = [idColumn, fraud ? { key: "amount_minor", label: "Amount", render: (row: Row) =>
+    new Intl.NumberFormat("en-IN", { style: "currency", currency: String(row.currency) }).format(Number(row.amount_minor) / 100) }
+    : { key: "kind", label: "Event", render: (row: Row) => String(row.kind).replaceAll("_", " ") },
+  dated("occurred_at", "Time (IST)"), { key: "score", label: "Score" }, badgeColumn("level", "Risk")];
+  const explanation = write.data as { method: string; risk_score: number; risk_level: string; reasons: string[] } | undefined;
+  return <Panel title={fraud ? "Transaction activity" : "Security events"}>
+    <Read<Row[]> path={path + (cursor ? "?before=" + cursor : "")} profile={profile}>{(rows) => <>
+      <Table rows={rows} columns={columns} action={profile.permissions.includes(fraud ? "fraud:score" : "cyber:score") ? (row) =>
+        <Button variant="outline" disabled={write.isPending} onClick={() => write.mutate({ path: path + "/" + row.id + "/score" })}>
+          {row.score === null ? "Score" : "Explain"}</Button> : undefined} />
+      {fraud && <div className="section-actions">
+        <Button variant="outline" disabled={!before.length} onClick={() => setBefore(before.slice(0, -1))}>Previous</Button>
+        <Button variant="outline" disabled={rows.length < 30} onClick={() => setBefore([...before, rows.at(-1)!.id])}>Next <ArrowRight size={15} /></Button>
+      </div>}</>}</Read>
+    {write.error && <Message mutation={write} />}
+    {explanation && <div className="result"><h3>Risk explanation</h3>
+      <p><strong>{explanation.risk_score}/100</strong> <Badge value={explanation.risk_level} /> · {explanation.method}</p>
+      {explanation.reasons.length ? <ul>{explanation.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : <p>No material factors contributed to this score.</p>}
+    </div>}
+  </Panel>;
+}
+
+function Investigation({ profile }: { profile: Profile }) {
+  const write = useWrite(profile);
+  const [opened, setOpened] = useState<string>();
+  const draft = (write.data as { id?: string } | undefined)?.id;
+  return <>
+    <Panel title="Incident queue"><Read<Row[]> path="/incidents" profile={profile}>{(rows) =>
+      <Table rows={rows} columns={[idColumn, { key: "title", label: "Incident" }, badgeColumn("severity", "Severity"), badgeColumn("state", "Status")]}
+        action={profile.permissions.includes("investigation:write") ? (row) => row.state !== "CLOSED" &&
+          <Button variant="outline" disabled={write.isPending} onClick={() => { setOpened(undefined); write.mutate({ path: "/incidents/" + row.id + "/investigation" }); }}>Draft report</Button> : undefined} />}</Read>
+      <Message mutation={write} />
+    </Panel>
+    <Panel title="Investigation reports"><Read<Row[]> path="/investigations" profile={profile}>{(rows) => {
+      const report = rows.find((row) => row.id === (opened || draft));
+      return <>
+        <Table rows={rows} columns={[idColumn, { key: "incident_id", label: "Incident ID" }, badgeColumn("review_state", "Review"), dated("created_at", "Created (IST)")] }
+          action={(row) => <Button variant="outline" onClick={() => setOpened(row.id)}>Open report</Button>} />
+        {report && <div className="result">
+          {Object.entries(report.report as Record<string, unknown>).map(([key, value]) =>
+            <section className="report-field" key={key}><h3 className="capitalize">{key.replaceAll("_", " ")}</h3>
+              {typeof value === "string" ? <p>{value}</p> : <pre>{JSON.stringify(value, null, 2)}</pre>}</section>)}
+          {report.author_id !== profile.id && report.review_state === "PENDING" && profile.permissions.includes("investigation:review") &&
+            <div className="section-actions">{["APPROVED", "REJECTED"].map((decision) =>
+              <Button variant="outline" key={decision} disabled={write.isPending}
+                onClick={() => write.mutate({ path: "/investigations/" + report.id + "/review", body: { decision } })}>
+                {decision === "APPROVED" ? "Approve report" : "Reject report"}</Button>)}</div>}
+        </div>}
+      </>;
+    }}</Read></Panel>
+  </>;
+}
+
+type Retrieval = { answer: string; sources: { id: string; title: string; publisher: string; position: number; page: number | null;
+  published_on: string; source_url: string; synthetic: boolean; content: string }[] };
+
+async function documentPayload(form: FormData) {
+  const file = form.get("file");
+  if (!(file instanceof File) || !file.size || file.size > 1_500_000) throw new Error("Choose a text or PDF file up to 1.5 MB.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let content = "";
+  for (let index = 0; index < bytes.length; index += 8192) {
+    content += String.fromCharCode(...bytes.subarray(index, index + 8192));
+  }
+  return {
+    title: form.get("title"), publisher: form.get("publisher"), published_on: form.get("published_on"),
+    source_url: form.get("source_url"), synthetic: form.get("synthetic") === "Synthetic",
+    media: file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "text/plain",
+    content_base64: btoa(content),
+  };
+}
+
+function Regulatory({ profile }: { profile: Profile }) {
+  const client = useQueryClient();
+  const [document, setDocument] = useState<string>();
+  const draft = useWrite(profile);
+  const ask = useMutation({
+    mutationFn: (question: string) => api<Retrieval>("/regulatory/query", { method: "POST", body: { question }, profile }),
+  });
+  const upload = useMutation({
+    mutationFn: async (form: FormData) => api("/regulatory/documents", {
+      method: "POST", profile, body: await documentPayload(form),
+    }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["data", profile.org_id, "/regulatory/documents"] }),
+  });
+  return <>
+    <Panel title="Search the source library" description="Answers quote indexed passages and cite their source.">
+      <form className="query-form" onSubmit={(event) => {
+        event.preventDefault();
+        const result = z.string().trim().min(3).max(500).safeParse(new FormData(event.currentTarget).get("question"));
+        if (result.success) ask.mutate(result.data);
+      }}>
+        <label className="sr-only" htmlFor="regulatory-query">Regulatory question</label>
+        <input id="regulatory-query" name="question" placeholder="What does the synthetic standard say about privileged MFA?" required minLength={3} maxLength={500} />
+        <Button disabled={ask.isPending}><Search size={16} /> {ask.isPending ? "Searching…" : "Search"}</Button>
+      </form>
+      {ask.error && <p role="alert" className="notice error">{ask.error.message}</p>}
+      {ask.data && <div className="result"><p className="preserve">{ask.data.answer}</p>
+        {ask.data.sources.length > 0 && <ol className="sources">{ask.data.sources.map((source) => <li key={source.id}>
+          {source.synthetic ? <strong>{source.title} · Synthetic</strong> : <a href={source.source_url} target="_blank" rel="noreferrer">
+            {source.title} <ExternalLink size={14} /></a>}
+          <small>{source.publisher} · {source.published_on} · Passage {source.position}{source.page && " · Page " + source.page}</small>
+        </li>)}</ol>}
+      </div>}
+    </Panel>
+    <Panel title="Indexed documents">
+      {profile.permissions.includes("regulatory:write") && <Form title="Index a document" busy={upload.isPending} submit={(form) => upload.mutate(form)}
+        fields={[{ name: "title", label: "Title" }, { name: "publisher", label: "Publisher" }, { name: "source_url", label: "Public HTTPS source", kind: "url" },
+          { name: "published_on", label: "Publication date", kind: "date" }, { name: "synthetic", label: "Document type", values: choice("Public", "Synthetic") },
+          { name: "file", label: "Document file", kind: "file" }]} />}
+      {upload.error && <p className="notice error" role="alert">{upload.error.message}</p>}
+      {upload.isSuccess && <p className="notice" role="status">Document indexed.</p>}
+      <Read<Row[]> path="/regulatory/documents" profile={profile}>{(rows) => <Table rows={rows}
+        columns={[{ key: "title", label: "Title" }, { key: "publisher", label: "Publisher" }, { key: "published_on", label: "Published" }, { key: "synthetic", label: "Synthetic" }]}
+        action={(row) => <Button variant="outline" onClick={() => setDocument(row.id)}>Read passages</Button>} />}</Read>
+      {document && <Read<Row[]> path={"/regulatory/documents/" + document + "/passages"} profile={profile}>{(rows) =>
+        <Table rows={rows} columns={[{ key: "id", label: "Passage ID" }, { key: "position", label: "Passage" }, { key: "content", label: "Text" }]} />}</Read>}
+    </Panel>
+    {document && <Panel title="Requirement candidates" description="Review each extracted quotation against its source before drafting a control requirement.">
+      <Message mutation={draft} />
+      <Read<{ chunk_id: string; position: number; statement: string }[]>
+        path={"/regulatory/documents/" + document + "/requirement-candidates"} profile={profile}>{(rows) =>
+        <Table rows={rows.map((row) => ({ id: row.chunk_id + row.statement, ...row }))}
+          columns={[{ key: "position", label: "Passage" }, { key: "statement", label: "Source quotation" }]}
+          action={profile.permissions.includes("compliance:write") ? (row) =>
+            <Button variant="outline" disabled={draft.isPending} onClick={() => draft.mutate({
+              path: "/compliance/requirements", body: { chunk_id: row.chunk_id, statement: row.statement },
+            })}>Save draft</Button> : undefined} />}
+      </Read>
+    </Panel>}
+  </>;
+}
+
+type Catalog = Record<"requirements" | "controls" | "mappings" | "evidence" | "assessments", Row[]>;
+const field = (name: string, label: string, kind?: string): ControlField => ({ name, label, kind });
+const options = (name: string, label: string, rows: Row[], key: string, optional = false): ControlField =>
+  ({ name, label, optional, values: rows.map((row) => ({ value: row.id, label: String(row[key] || row.id) })) });
+
+function Compliance({ profile }: { profile: Profile }) {
+  const write = useWrite(profile);
+  const edit = profile.permissions.includes("compliance:write");
+  return <Read<Catalog> path="/compliance" profile={profile}>{(data) => {
+    const panels: { key: keyof Catalog; title: string; create: string; columns: Column[]; fields: ControlField[]; action?: (row: Row) => ReactNode }[] = [
+      { key: "requirements", title: "Requirements", create: "Draft requirement", columns: [{ key: "statement", label: "Requirement" }, badgeColumn("review_state", "Status")],
+        fields: [field("chunk_id", "Indexed passage ID"), field("statement", "Requirement", "textarea")],
+        action: (row) => row.review_state === "DRAFT" && <Button variant="outline" onClick={() => write.mutate({ path: "/compliance/requirements/" + row.id + "/approve" })}>Approve</Button> },
+      { key: "controls", title: "Controls", create: "Create control", columns: [{ key: "code", label: "Code" }, { key: "title", label: "Control" }],
+        fields: [field("code", "Control code"), field("title", "Title"), field("description", "Description", "textarea")] },
+      { key: "mappings", title: "Control mappings", create: "Map control", columns: [{ key: "rationale", label: "Mapping rationale" }],
+        fields: [options("requirement_id", "Approved requirement", data.requirements.filter((row) => row.review_state === "APPROVED"), "statement"),
+          options("control_id", "Control", data.controls, "title"), field("rationale", "Rationale", "textarea")] },
+      { key: "evidence", title: "Evidence", create: "Record evidence", columns: [{ key: "description", label: "Description" }, { key: "reference", label: "Reference" }, { key: "verified", label: "Verified" }],
+        fields: [options("mapping_id", "Mapping", data.mappings, "rationale"), field("description", "Description", "textarea"), field("reference", "Evidence reference")],
+        action: (row) => !row.verified && <Button variant="outline" onClick={() => write.mutate({ path: "/compliance/evidence/" + row.id + "/verify" })}>Verify</Button> },
+      { key: "assessments", title: "Assessments", create: "Record assessment", columns: [badgeColumn("status", "Status"), { key: "risk", label: "Risk" },
+        { key: "rationale", label: "Rationale" }, { key: "remediation", label: "Remediation" }],
+        fields: [options("mapping_id", "Mapping", data.mappings, "rationale"), options("evidence_id", "Evidence", data.evidence, "description", true),
+          { name: "status", label: "Status", values: choice("PASS", "PARTIAL", "FAIL") }, field("risk", "Risk score", "number"),
+          field("rationale", "Rationale", "textarea"), field("remediation", "Remediation", "textarea")] },
+    ];
+    return <><Message mutation={write} />{panels.map(({ key, title, create, fields, columns, action }) => <Panel key={key} title={title}>
+      {edit && <Form title={create} fields={fields} busy={write.isPending} submit={(form) => {
+        const body: Record<string, unknown> = Object.fromEntries(form);
+        if (key === "assessments") { body.risk = Number(body.risk); body.evidence_id ||= null; }
+        write.mutate({ path: "/compliance/" + key, body });
+      }} />}
+      <Table rows={data[key]} columns={[idColumn, ...columns]} action={edit ? action : undefined} />
+    </Panel>)}</>;
+  }}</Read>;
+}
+
+function Models({ profile }: { profile: Profile }) {
+  const write = useWrite(profile);
+  return <Panel title="Model registry"><Message mutation={write} /><Read<Row[]> path="/models" profile={profile}>{(rows) =>
+    <Table rows={rows} columns={[{ key: "name", label: "Model" }, { key: "version", label: "Version" }, badgeColumn("status", "Status"),
+      { key: "card", label: "Model card", render: (row) => <details><summary>View card</summary><pre>{JSON.stringify({ card: row.card, metrics: row.metrics }, null, 2)}</pre></details> }]}
+      action={profile.permissions.includes("model:write") ? (row) => ["CANDIDATE", "APPROVED"].includes(String(row.status)) &&
+        <Form title="Review" busy={write.isPending} fields={[
+          { name: "status", label: "Decision", values: row.status === "APPROVED" ? choice("RETIRED") : choice("APPROVED", "REJECTED") },
+          field("limitations", "Limitations", "textarea"), field("mitigations", "Mitigations", "textarea"),
+        ]} submit={(form) => write.mutate({ path: "/models/" + row.id + "/review", body: Object.fromEntries(form) })} /> : undefined} />}</Read></Panel>;
+}
+
+function Administration({ profile }: { profile: Profile }) {
+  const write = useWrite(profile);
+  return <Panel title="Workspace users"><Form title="Add user" busy={write.isPending}
+    fields={[field("email", "Email", "email"), field("password", "Password (14 characters minimum)", "password"),
+      { name: "role", label: "Role", values: choice(...(profile.role === "SUPER_ADMIN" ? ["BANK_ADMIN"] : []),
+        "FRAUD_ANALYST", "SECURITY_ANALYST", "COMPLIANCE_OFFICER", "AUDITOR", "REGULATORY_ANALYST", "GOVERNMENT_ANALYST", "VIEWER") }]}
+    submit={(form) => write.mutate({ path: "/administration/users", body: Object.fromEntries(form) })} />
+    <Message mutation={write} />
+    <Read<Row[]> path="/administration/users" profile={profile}>{(rows) =>
+      <Table rows={rows} columns={[{ key: "email", label: "Email" }, { key: "role", label: "Role" }, { key: "active", label: "Active" },
+        { key: "mfa_required", label: "MFA required" }]}
+        action={(row) => row.id !== profile.id && row.role !== "SUPER_ADMIN" && (row.role !== "BANK_ADMIN" || profile.role === "SUPER_ADMIN") &&
+          <Button variant="outline" disabled={write.isPending} onClick={() => write.mutate({
+            path: "/administration/users/" + row.id, method: "PATCH", body: { active: !row.active },
+          })}>{row.active ? "Deactivate" : "Activate"}</Button>} />}</Read>
+  </Panel>;
+}
+
+function Alerts({ profile }: { profile: Profile }) {
+  const write = useWrite(profile);
+  return <Panel title="Alert queue"><Message mutation={write} /><Read<Row[]> path="/alerts" profile={profile}>{(rows) =>
+    <Table rows={rows} columns={[idColumn, { key: "message", label: "Alert" }, badgeColumn("severity", "Severity"),
+      { key: "acknowledged", label: "Acknowledged" }, dated("created_at", "Detected (IST)")]}
+      action={profile.permissions.includes("alerts:write") ? (row) => !row.acknowledged &&
+        <Button variant="outline" disabled={write.isPending} onClick={() => write.mutate({ path: "/alerts/" + row.id + "/acknowledge" })}>Acknowledge</Button> : undefined} />}</Read></Panel>;
+}
+
+function Reports({ profile }: { profile: Profile }) {
+  return <Panel title="Portfolio summary"><Read<{ scores: Record<string, number | null>; counts: Record<string, number>; as_of: string }> path="/reports/summary" profile={profile}>{(data) => <>
+    <div className="result"><dl className="summary-list">{Object.entries({ ...data.scores, ...data.counts }).map(([name, value]) =>
+      <div key={name}><dt className="capitalize">{name.replaceAll("_", " ")}</dt><dd>{value ?? "—"}</dd></div>)}</dl></div>
+    <div className="section-actions"><Button variant="outline" onClick={() => {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+      const link = document.createElement("a"); link.href = url; link.download = "finshield-risk-summary.json"; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }}><ArrowDownToLine size={16} /> Download JSON</Button></div>
+  </>}</Read></Panel>;
+}
+
+function Module({ slug, profile }: { slug: string; profile: Profile }) {
+  switch (slug) {
+    case "fraud": return <ScoreExplorer key="fraud" profile={profile} fraud />;
+    case "cyber": return <ScoreExplorer key="cyber" profile={profile} fraud={false} />;
+    case "investigations": return <Investigation profile={profile} />;
+    case "regulatory": return <Regulatory profile={profile} />;
+    case "compliance": return <Compliance profile={profile} />;
+    case "alerts": return <Alerts profile={profile} />;
+    case "models": return <Models profile={profile} />;
+    case "administration": return <Administration profile={profile} />;
+    case "reports": return <Reports profile={profile} />;
+    case "audit": return <Panel title="Activity ledger"><Read<Row[]> path="/audit" profile={profile}>{(rows) =>
+      <Table rows={rows} columns={[dated("created_at", "Time (IST)"), { key: "action", label: "Action" }, badgeColumn("outcome", "Outcome"),
+        { key: "actor_id", label: "Actor ID" }, { key: "subject_id", label: "Subject ID" }]} />}</Read></Panel>;
+    case "governance": return <Panel title="Model review history"><Read<Row[]> path="/governance/assessments" profile={profile}>{(rows) =>
+      <Table rows={rows} columns={[{ key: "version_id", label: "Model version ID" }, badgeColumn("status", "Decision"),
+        { key: "limitations", label: "Limitations" }, { key: "mitigations", label: "Mitigations" }, dated("created_at", "Reviewed (IST)")]} />}</Read></Panel>;
+    case "networks": return <Read<Network> path="/graph" profile={profile}>{(data) => <>
+      <Panel title="Account relationships" description={`${data.sample_size} transfers · ${data.components} components · ${data.communities} communities · ${data.projection}${data.truncated ? " · Bounded sample" : ""}`}>
+        {data.nodes.length ? <NetworkDiagram data={data} /> : <Empty>No relationships found.</Empty>}
+      </Panel><Panel title="Detected patterns"><div className="result">
+        {data.signals.length ? <ul>{data.signals.map((signal, index) =>
+          <li key={index}><strong className="capitalize">{signal.type}</strong> · {signal.nodes.length} linked accounts in signal sample</li>)}</ul> : <p>No patterns detected.</p>}
+      </div></Panel>
+    </>}</Read>;
+    default: return null;
+  }
+}
+
+export function Section({ slug, title, profile }: { slug: string; title: string; profile: Profile }) {
+  return <><div className="page-heading"><div><h1>{title}</h1><p>{descriptions[slug]}</p></div></div>
+    <div className="module-stack"><Module key={slug} slug={slug} profile={profile} /></div></>;
+}

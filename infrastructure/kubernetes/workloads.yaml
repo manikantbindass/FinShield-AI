@@ -1,0 +1,119 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: finshield-api
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: finshield-api}
+  template:
+    metadata:
+      labels: {app: finshield-api}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: api
+          image: finshield-api:local
+          envFrom:
+            - configMapRef: {name: finshield-config}
+            - secretRef: {name: finshield-runtime}
+          ports: [{name: http, containerPort: 8000}]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 250m, memory: 300Mi}
+            limits: {cpu: "2", memory: 1Gi}
+          startupProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 4
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            timeoutSeconds: 6
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+      volumes: [{name: tmp, emptyDir: {sizeLimit: 128Mi}}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: finshield-web
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: finshield-web}
+  template:
+    metadata:
+      labels: {app: finshield-web}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: web
+          image: finshield-web:local
+          env:
+            - {name: FINSHIELD_API_URL, value: "http://finshield-api:8000"}
+          ports: [{name: http, containerPort: 3000}]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          readinessProbe:
+            httpGet: {path: /, port: http}
+          livenessProbe:
+            httpGet: {path: /, port: http}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            - {name: nextcache, mountPath: /app/.next/cache}
+      volumes:
+        - {name: tmp, emptyDir: {sizeLimit: 40Mi}}
+        - {name: nextcache, emptyDir: {sizeLimit: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: finshield-api
+spec:
+  selector: {app: finshield-api}
+  ports: [{name: http, port: 8000, targetPort: http}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: finshield-web
+spec:
+  selector: {app: finshield-web}
+  ports: [{name: http, port: 80, targetPort: http}]
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: finshield-api
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: finshield-api}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: finshield-web
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: finshield-web}

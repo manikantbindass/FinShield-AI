@@ -1,0 +1,173 @@
+from datetime import date
+from pathlib import Path
+
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
+
+from apps.api import schema_v1 as s
+from apps.api.auth import ROLE_GRANTS, hasher
+from apps.api.config import settings
+from apps.api.db import add, audit, database, utcnow
+from ml.datasets.synthetic import identity, records
+from services.compliance_engine.retrieval import ingest
+from services.fraud_engine.scoring import FraudFeatures, score_fraud
+from services.risk_engine.cyber import CyberSignals, score_event
+from services.risk_engine.persistence import persist_score
+
+DEMO_SEED = 417
+SAMPLE_DOCUMENT = (
+    Path(__file__).resolve().parents[1]
+    / "regulatory"
+    / "documents"
+    / "synthetic-payment-controls.txt"
+)
+
+
+def sync_roles(db):
+    roles = dict(db.execute(select(s.roles.c.name, s.roles.c.id)).all())
+    permissions = dict(db.execute(select(s.permissions.c.name, s.permissions.c.id)).all())
+    current = set(
+        db.execute(
+            select(
+                s.role_permissions.c.role_id,
+                s.role_permissions.c.permission_id,
+            )
+        ).all()
+    )
+    for name in sorted(set().union(*ROLE_GRANTS.values())):
+        if name not in permissions:
+            permissions[name] = add(db, s.permissions, name=name)
+    for role, grants in ROLE_GRANTS.items():
+        if role not in roles:
+            roles[role] = add(db, s.roles, name=role)
+        for grant in sorted(grants):
+            pair = roles[role], permissions[grant]
+            if pair not in current:
+                add(db, s.role_permissions, role_id=pair[0], permission_id=pair[1])
+    return roles
+
+
+def seed(db, email, password, customers=160, count=1440, *, at=None):
+    org_id = identity(DEMO_SEED, "org")
+    if db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy import text
+
+        db.execute(text("SELECT pg_advisory_xact_lock(41701)"))
+    if db.scalar(select(s.organizations.c.id).where(s.organizations.c.id == org_id)):
+        return org_id
+    roles = sync_roles(db)
+    add(db, s.organizations, id=org_id, name="Synthetic Banking Workspace")
+    actor = add(
+        db,
+        s.users,
+        org_id=org_id,
+        email=email.lower(),
+        password_hash=hasher.hash(password),
+        role_id=roles["SUPER_ADMIN"],
+    )
+    for name, row in records(customers, count, 0.13, DEMO_SEED, at or utcnow()):
+        db.execute(insert(s.metadata.tables[name]), row)
+        if name == "transactions":
+            result = score_fraud(FraudFeatures.model_validate(row["features"]))
+            persist_score(db, org_id, "fraud", row["id"], result)
+        elif name == "cyber_events":
+            result = score_event(CyberSignals.model_validate(row["signals"]))
+            persist_score(db, org_id, "cyber", row["id"], result)
+    document, _ = ingest(
+        db,
+        org_id,
+        SAMPLE_DOCUMENT.read_bytes(),
+        "text/plain",
+        title="Synthetic payment security standard",
+        publisher="FinShield AI",
+        source_url="https://example.invalid/finshield/synthetic-payment-controls",
+        published_on=date(2026, 1, 1),
+        synthetic=True,
+    )
+    passage = db.scalar(
+        select(s.chunks.c.id)
+        .where(s.chunks.c.regulation_id == document)
+        .order_by(s.chunks.c.position)
+        .limit(1)
+    )
+    requirement = add(
+        db,
+        s.requirements,
+        org_id=org_id,
+        chunk_id=passage,
+        review_state="APPROVED",
+        statement="Require MFA for privileged users of payment systems.",
+    )
+    control = add(
+        db,
+        s.controls,
+        org_id=org_id,
+        code="AUTH-001",
+        title="Privileged access MFA",
+        description="Verify a second authentication factor for payment administrators.",
+    )
+    mapping = add(
+        db,
+        s.control_mappings,
+        org_id=org_id,
+        requirement_id=requirement,
+        control_id=control,
+        rationale="MFA enrollment demonstrates the control.",
+    )
+    proof = add(
+        db,
+        s.evidence,
+        org_id=org_id,
+        mapping_id=mapping,
+        description="Synthetic enrollment report covers standard privileged accounts.",
+        reference="demo://evidence/mfa-enrollment",
+        verified=True,
+    )
+    add(
+        db,
+        s.compliance_assessments,
+        org_id=org_id,
+        assessor_id=actor,
+        mapping_id=mapping,
+        evidence_id=proof,
+        status="PARTIAL",
+        risk=61,
+        rationale="Emergency accounts lack evidence.",
+        remediation="Review second-factor enrollment for emergency accounts.",
+    )
+    model = add(db, s.models, org_id=org_id, name="FinShield fraud benchmark")
+    add(
+        db,
+        s.model_versions,
+        org_id=org_id,
+        model_id=model,
+        version="baseline-rules-v1",
+        status="CANDIDATE",
+        metrics={},
+        card={
+            "kind": "weighted rules",
+            "training_data": "none",
+            "limitation": "Rule weights are illustrative.",
+        },
+    )
+    audit(db, org_id, actor, "demo.seed")
+    return org_id
+
+
+def main():
+    config = settings()
+    if (
+        not config.demo_mode
+        or not config.demo_admin_password
+        or len(config.demo_admin_password) < 14
+    ):
+        raise SystemExit(
+            "Set DEMO_MODE=true and supply DEMO_ADMIN_PASSWORD with at least 14 characters"
+        )
+    with Session(database(config.database_url)) as db, db.begin():
+        seed(db, config.demo_admin_email, config.demo_admin_password)
+    print("Synthetic workspace initialized")
+
+
+if __name__ == "__main__":
+    main()

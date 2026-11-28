@@ -1,0 +1,44 @@
+# Architecture
+
+> **FinShield AI is an independent open-source reference implementation. It is not affiliated with, endorsed by, or operated by the Reserve Bank of India (RBI), the Government of India, or any financial institution. The project uses synthetic/demo data and publicly available information for research, education, and engineering purposes.**
+
+## Data flow
+
+1. A Next.js server proxies same-origin browser API calls to FastAPI. Only the versioned API is forwarded.
+2. The API resolves an opaque browser session, checks application permissions and organization, and requires an exact origin and a session-bound token for mutations.
+3. PostgreSQL is the transactional system of record. Composite foreign keys prevent cross-organization references and UUIDs identify entities. Tenant predicates are applied at the API and services.
+4. Redis stores distributed request counters. Neo4j materializes a tenant-scoped projection from bounded relational transfer rows. NetworkX runs graph analytics on that sample.
+5. Regulatory passages are stored with a content hash, publisher metadata, optional PDF page, and a deterministic vector. Retrieval combines cosine similarity and lexical overlap.
+6. Changes and their audit records commit together where applicable. Application logs record route templates, status, latency, and a generated request ID.
+
+```mermaid
+erDiagram
+  ORGANIZATION ||--o{ USER : contains
+  ORGANIZATION ||--o{ ACCOUNT : contains
+  CUSTOMER ||--o{ ACCOUNT : owns
+  ACCOUNT ||--o{ TRANSACTION : sends
+  BENEFICIARY ||--o{ TRANSACTION : receives
+  TRANSACTION ||--o| RISK_SCORE : scored_as
+  CYBER_EVENT ||--o| RISK_SCORE : scored_as
+  RISK_SCORE ||--o{ RISK_FACTOR : explains
+  RISK_SCORE ||--o{ INCIDENT : flags
+  INCIDENT ||--o{ ALERT : raises
+  INCIDENT ||--o{ INVESTIGATION : documents
+  REGULATION ||--o{ REGULATORY_CHUNK : indexed_as
+  REGULATORY_CHUNK ||--o{ REQUIREMENT : supports
+  REQUIREMENT ||--o{ CONTROL_MAPPING : maps
+  CONTROL ||--o{ CONTROL_MAPPING : implements
+  CONTROL_MAPPING ||--o{ EVIDENCE : contains
+  CONTROL_MAPPING ||--o{ COMPLIANCE_ASSESSMENT : assessed_as
+  MODEL ||--o{ MODEL_VERSION : publishes
+  MODEL_VERSION ||--o{ MODEL_PREDICTION : produces
+```
+
+## Domain behavior
+
+- **Risk scores** use bounded rules in the default workspace. Fraud and cyber overview cards show 14-day means. Compliance averages the latest assessment per mapping. The overall card averages available domains equally. The daily chart uses fraud and cyber observations and displays absent days as gaps.
+- **Network analytics** analyze up to 3,000 transfers, display up to 32 accounts and include bounded pattern samples. Short loops cover up to four nodes. Fan-in and fan-out require three distinct counterparties. A rapid-chain signal pairs an incoming transfer and a later outgoing transfer to a distinct account within ten minutes. Signals are analytical leads.
+- **Investigations** assemble evidence from the incident, risk factors, related transfers and linked entities. Review is a human workflow transition and records the reviewer. The application has no interface for account restriction or payment execution.
+- **Privacy** list and report routes use tenant-scoped UUIDs, account labels, aggregate scores, and necessary operational fields. Reports omit customer names and raw IP addresses. The MVP assumes a synthetic population and application-level isolation. Deployment controls must include workload and datastore access policies.
+
+The service packages under `services/` run in the API process. The documented Compose topology starts separate containers for stateful dependencies so their operational behavior can be exercised.

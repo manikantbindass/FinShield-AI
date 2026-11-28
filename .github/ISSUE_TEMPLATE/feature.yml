@@ -1,0 +1,9 @@
+name: Feature request
+description: Propose an improvement to FinShield AI.
+body:
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Use case and expected behavior
+    validations:
+      required: true

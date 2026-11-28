@@ -1,0 +1,19 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: finshield-web
+spec:
+  ingressClassName: finshield
+  tls:
+    - hosts: [finshield.example.invalid]
+      secretName: finshield-tls
+  rules:
+    - host: finshield.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: finshield-web
+                port: {name: http}

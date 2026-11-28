@@ -1,0 +1,130 @@
+name: finshield-ai
+
+x-api: &api
+  image: finshield-api:local
+  build:
+    context: .
+    dockerfile: infrastructure/docker/api.Dockerfile
+  environment:
+    ENVIRONMENT: development
+    PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+    DATABASE_URL: postgresql+psycopg://finshield:${POSTGRES_PASSWORD:?Run scripts.configure_demo}@postgres:5432/finshield
+    REDIS_URL: redis://:${REDIS_PASSWORD:?Run scripts.configure_demo}@redis:6379/0
+    NEO4J_URI: bolt://neo4j:7687
+    NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Run scripts.configure_demo}
+    METRICS_ENABLED: "true"
+    OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: finshield
+      POSTGRES_DB: finshield
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts.configure_demo}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "finshield", "-d", "finshield"]
+      interval: 5s
+      timeout: 3s
+      retries: 24
+
+  redis:
+    image: redis:7.4-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Run scripts.configure_demo}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --maxmemory 128mb --maxmemory-policy noeviction"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  neo4j:
+    image: neo4j:5.26-community
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Run scripts.configure_demo}
+      NEO4J_server_memory_heap_max__size: 512m
+      NEO4J_server_memory_pagecache_size: 256m
+    volumes:
+      - neo4j:/data
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$${NEO4J_AUTH#*/}\" 'RETURN 1' >/dev/null"]
+      interval: 10s
+      timeout: 7s
+      retries: 25
+
+  initialize:
+    <<: *api
+    entrypoint: ["/bin/sh", "-c", "alembic upgrade head && python -m scripts.init_graph && python -m scripts.seed_demo"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://finshield:${POSTGRES_PASSWORD:?Run scripts.configure_demo}@postgres:5432/finshield
+      DEMO_MODE: "true"
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-analyst@example.invalid}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Run scripts.configure_demo}
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Run scripts.configure_demo}
+    depends_on:
+      postgres: {condition: service_healthy}
+      neo4j: {condition: service_healthy}
+
+  api:
+    <<: *api
+    depends_on:
+      initialize: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+      neo4j: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready', timeout=5)"]
+      interval: 10s
+      timeout: 7s
+      retries: 20
+
+  web:
+    image: finshield-web:local
+    build:
+      context: apps/web
+      dockerfile: ../../infrastructure/docker/web.Dockerfile
+    environment:
+      FINSHIELD_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      api: {condition: service_healthy}
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+
+  prometheus:
+    profiles: [observability]
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./infrastructure/docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on: [api]
+
+  collector:
+    profiles: [observability]
+    image: otel/opentelemetry-collector-contrib:0.130.1
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./infrastructure/docker/otel.yml:/etc/otelcol-contrib/config.yaml:ro
+
+  grafana:
+    profiles: [observability]
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Run scripts.configure_demo}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "127.0.0.1:3001:3000"
+    volumes:
+      - ./infrastructure/docker/grafana:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    depends_on: [prometheus]
+
+volumes:
+  postgres:
+  neo4j:
+  grafana:

@@ -1,0 +1,90 @@
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "31 1 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    name: Secret, static and dependency scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Gitleaks history scan
+        run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.28.0 git --redact --no-banner /repo
+      - name: Semgrep static analysis
+        run: docker run --rm -v "$PWD:/src:ro" semgrep/semgrep:1.136.0 semgrep scan --config p/owasp-top-ten --error --metrics=off /src
+      - run: pip install pip-audit
+      - run: pip-audit -r requirements.lock
+      - run: npm audit --omit=dev --audit-level=high
+        working-directory: apps/web
+      - name: Trivy filesystem and configuration
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          scan-type: fs
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  runtime:
+    name: Container scan, SBOM and passive HTTP scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m scripts.configure_demo --generate-password
+      - run: docker compose up --build --detach --wait --wait-timeout 250
+      - name: API image SBOM
+        run: |
+          mkdir -p reports
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.32.0 finshield-api:local -o cyclonedx-json > reports/api.cdx.json
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.32.0 finshield-web:local -o cyclonedx-json > reports/web.cdx.json
+      - name: API image vulnerability scan
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: finshield-api:local
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: Web image vulnerability scan
+        if: ${{ !cancelled() }}
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: finshield-web:local
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+      - name: OWASP ZAP passive baseline
+        if: ${{ !cancelled() }}
+        run: |
+          chmod a+w reports
+          docker run --rm --network finshield-ai_default -v "$PWD/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://web:3000/ -m 1 -I -J zap.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: runtime-security-reports
+          path: reports/
+      - if: always()
+        run: docker compose down --volumes
