@@ -1,13 +1,7 @@
-import json
-import logging
-from time import perf_counter
-from uuid import uuid4
-
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.exceptions import RequestValidationError
 from neo4j.exceptions import DriverError, Neo4jError
-from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from redis.exceptions import RedisError
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -16,12 +10,10 @@ from starlette.responses import JSONResponse
 from apps.api import analytics, auth, cases, governance, regulatory
 from apps.api.config import settings
 from apps.api.db import database
+from apps.api.telemetry import instrument_requests, telemetry_lifespan, trace_provider
 from services.graph_engine.graph import driver
 
 MAX_BODY = 2_100_000
-log = logging.getLogger("uvicorn.error")
-requests = Counter("finshield_http_requests", "HTTP requests", ["route", "status"])
-latency = Histogram("finshield_http_duration_seconds", "HTTP latency", ["route"])
 
 
 class RequestGuard:
@@ -74,6 +66,7 @@ class RequestGuard:
 
 def create_app():
     config = settings()
+    provider = trace_provider(config.otel_exporter_otlp_endpoint)
     app = FastAPI(
         title="FinShield AI",
         version="0.1.0",
@@ -81,6 +74,7 @@ def create_app():
         docs_url="/docs" if config.environment != "production" else None,
         redoc_url=None,
         openapi_url="/openapi.json" if config.environment != "production" else None,
+        lifespan=telemetry_lifespan(provider),
     )
     for router in (
         auth.router,
@@ -91,6 +85,7 @@ def create_app():
     ):
         app.include_router(router, prefix="/v1")
     app.add_middleware(RequestGuard)
+    instrument_requests(app, provider)
 
     @app.exception_handler(RequestValidationError)
     async def sanitized_validation_error(_request, error):
@@ -99,32 +94,6 @@ def create_app():
             for issue in error.errors()
         ]
         return JSONResponse({"detail": detail}, status_code=422)
-
-    @app.middleware("http")
-    async def observe(request, call_next):
-        started = perf_counter()
-        request_id = str(uuid4())
-        response = await call_next(request)
-        route = getattr(request.scope.get("route"), "path", "unmatched")
-        duration = perf_counter() - started
-        requests.labels(route, str(response.status_code)).inc()
-        latency.labels(route).observe(duration)
-        response.headers["X-Request-ID"] = request_id
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        log.info(
-            json.dumps(
-                {
-                    "event": "http.request",
-                    "request_id": request_id,
-                    "route": route,
-                    "method": request.method,
-                    "status": response.status_code,
-                    "duration_ms": round(duration * 1000, 1),
-                }
-            )
-        )
-        return response
 
     @app.get("/health/live", include_in_schema=False)
     def live():
@@ -151,18 +120,6 @@ def create_app():
         def metrics():
             return Response(generate_latest(), headers={"Content-Type": CONTENT_TYPE_LATEST})
 
-    if config.otel_exporter_otlp_endpoint:
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        tracer = TracerProvider(resource=Resource.create({"service.name": "finshield-api"}))
-        endpoint = f"{config.otel_exporter_otlp_endpoint.rstrip('/')}/v1/traces"
-        tracer.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
-        FastAPIInstrumentor.instrument_app(
-            app, tracer_provider=tracer, excluded_urls="health/.*,metrics"
-        )
     return app
 
 

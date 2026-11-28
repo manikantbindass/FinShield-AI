@@ -7,7 +7,7 @@ processors:
   batch: {}
 exporters:
   debug:
-    verbosity: basic
+    verbosity: detailed
 service:
   pipelines:
     traces:

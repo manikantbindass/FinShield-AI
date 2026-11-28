@@ -60,6 +60,9 @@ jobs:
     name: Docker and browser integration
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      COMPOSE_PROFILES: observability
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4318
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -77,6 +80,8 @@ jobs:
           echo "::add-mask::$value"
           echo "DEMO_ADMIN_PASSWORD=$value" >> "$GITHUB_ENV"
       - run: docker compose up --build --detach --wait --wait-timeout 250
+      - name: Verify the observability profile
+        run: GRAFANA_PASSWORD="$(sed -n 's/^GRAFANA_PASSWORD=//p' .env)" python -m scripts.check_observability
       - run: npm ci
         working-directory: apps/web
       - run: npx playwright install --with-deps chromium
@@ -91,7 +96,7 @@ jobs:
           name: workspace-screenshots
           path: ${{ runner.temp }}/finshield-screenshots
       - if: failure()
-        run: docker compose logs --tail=75 api web initialize
+        run: docker compose logs --tail=75 api web initialize collector prometheus grafana
       - if: always()
         run: docker compose down --volumes
 

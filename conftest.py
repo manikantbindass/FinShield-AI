@@ -39,7 +39,9 @@ def workspace(monkeypatch, deployment):
         env.setenv("SECURE_COOKIES", "false")
         env.setenv("DEMO_MODE", "false")
         env.setenv("MODEL_PATH", "")
-        for field in ("NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL", "LLM_BASE_URL", "LLM_MODEL"):
+        for field in ("LLM_BASE_URL", "LLM_MODEL", "LLM_API_KEY", "OTEL_EXPORTER_OTLP_ENDPOINT"):
+            env.setenv(field, "")
+        for field in ("NEO4J_URI", "NEO4J_PASSWORD", "REDIS_URL"):
             env.delenv(field, raising=False)
         if os.environ.get("FINSHIELD_TEST_REDIS_URL"):
             env.setenv("REDIS_URL", os.environ["FINSHIELD_TEST_REDIS_URL"])

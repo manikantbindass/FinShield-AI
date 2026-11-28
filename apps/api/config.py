@@ -2,12 +2,12 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
     environment: Literal["development", "production", "test"] = "development"
     database_url: str = "sqlite:///./finshield.db"
     redis_url: str | None = None
@@ -21,7 +21,7 @@ class Settings(BaseSettings):
     demo_admin_password: str | None = None
     model_path: str | None = None
     llm_base_url: str | None = None
-    llm_api_key: str | None = None
+    llm_api_key: SecretStr | None = None
     llm_model: str | None = None
     otel_exporter_otlp_endpoint: str | None = None
     metrics_enabled: bool = False

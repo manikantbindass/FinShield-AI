@@ -2,6 +2,20 @@
 
 > **FinShield AI is an independent open-source reference implementation. It is not affiliated with, endorsed by, or operated by the Reserve Bank of India (RBI), the Government of India, or any financial institution. The project uses synthetic/demo data and publicly available information for research, education, and engineering purposes.**
 
+## Technology stack
+
+| Layer | Implementation | Verification |
+| --- | --- | --- |
+| Web | Next.js, TypeScript, Tailwind CSS, source-owned shadcn/ui components, React Query, React Hook Form, Zod, Recharts, and React Flow | Next.js production build and Playwright browser workflows |
+| API | Python, FastAPI, Pydantic, SQLAlchemy, and Alembic | API tests and clean database initialization in Compose |
+| ML and regulatory retrieval | scikit-learn, XGBoost, SHAP, 384-dimensional hashed embeddings, pgvector, source-grounded RAG, and optional OpenAI-compatible reranking | Synthetic model benchmark and authenticated retrieval tests |
+| Datastores | PostgreSQL for application state and vectors, Neo4j for relationship projection, and Redis for request limits | Docker Compose and browser integration |
+| Deployment | Docker, Kubernetes, Terraform, and GitHub Actions | Compose startup, rendered Kubernetes manifests, and Terraform validation |
+| Security | Trivy, Semgrep, Gitleaks, OWASP ZAP, npm and Python dependency audits, and CycloneDX SBOMs | Security workflow and uploaded reports |
+| Observability | OpenTelemetry, Prometheus, Grafana, and structured request logs | Compose smoke check from an API request to a Grafana metric and correlated collector trace |
+
+The current ML workloads use CPU-based estimators and hashed term vectors. PyTorch is a conditional choice for a future workload that requires tensor models.
+
 ## Data flow
 
 1. A Next.js server proxies same-origin browser API calls to FastAPI. Only the versioned API is forwarded.
@@ -9,7 +23,7 @@
 3. PostgreSQL is the transactional system of record. Composite foreign keys prevent cross-organization references and UUIDs identify entities. Tenant predicates are applied at the API and services.
 4. Redis stores distributed request counters. Neo4j materializes a tenant-scoped projection from bounded relational transfer rows. NetworkX runs graph analytics on that sample.
 5. Regulatory passages are stored with a content hash, publisher metadata, optional PDF page, and a deterministic vector. Retrieval combines cosine similarity and lexical overlap.
-6. Changes and their audit records commit together where applicable. Application logs record route templates, status, latency, and a generated request ID.
+6. Changes and their audit records commit together where applicable. Application logs record route templates, status, latency, and a generated request ID. With OTLP enabled, each application request's trace and span IDs appear in the corresponding structured log.
 
 ```mermaid
 erDiagram

@@ -126,7 +126,8 @@ def select_passages(config, question, sources):
     # The optional provider can select source indices. The final text always comes from the index.
     if not config.llm_base_url or not sources:
         return sources[:3]
-    headers = {"Authorization": f"Bearer {config.llm_api_key}"} if config.llm_api_key else {}
+    api_key = config.llm_api_key.get_secret_value() if config.llm_api_key is not None else ""
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     try:
         response = httpx.post(
             f"{config.llm_base_url.rstrip('/')}/chat/completions",
@@ -156,10 +157,12 @@ def select_passages(config, question, sources):
         )
         response.raise_for_status()
         chosen = response.json()["choices"][0]["message"]["content"].strip()
-        if re.fullmatch(r"\d{1,2}(?:\s*,\s*\d{1,2}){0,2}", chosen):
+        if chosen == "0":
+            return []
+        if re.fullmatch(r"[1-9]\d?(?:\s*,\s*[1-9]\d?){0,2}", chosen):
             indexes = list(dict.fromkeys(int(item) for item in chosen.split(",")))
-            if all(0 <= index <= len(sources) for index in indexes):
-                return [sources[index - 1] for index in indexes if index]
+            if all(index <= len(sources) for index in indexes):
+                return [sources[index - 1] for index in indexes]
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError):
         pass
     return sources[:3]

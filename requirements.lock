@@ -5,7 +5,6 @@ annotated-types==0.8.0
 anyio==4.16.0
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
-asgiref==3.13.0
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
@@ -30,13 +29,9 @@ opentelemetry-exporter-http-transport==0.66b2
 opentelemetry-exporter-otlp-common==0.66b2
 opentelemetry-exporter-otlp-proto-common==1.45.2
 opentelemetry-exporter-otlp-proto-http==1.45.2
-opentelemetry-instrumentation==0.66b2
-opentelemetry-instrumentation-asgi==0.66b2
-opentelemetry-instrumentation-fastapi==0.66b2
 opentelemetry-proto==1.45.2
 opentelemetry-sdk==1.45.2
 opentelemetry-semantic-conventions==0.66b2
-opentelemetry-util-http==0.66b2
 packaging==26.4
 pandas==3.1.1
 pgvector==0.5.1
@@ -68,6 +63,5 @@ typing-inspection==0.4.5
 tzdata==2026.6
 urllib3==2.8.0
 uvicorn==0.54.0
-wrapt==2.5.2
 xgboost-cpu==3.4.1; sys_platform == "linux" or sys_platform == "win32"
 xgboost==3.4.1; sys_platform != "linux" and sys_platform != "win32"

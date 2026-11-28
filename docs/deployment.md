@@ -10,7 +10,9 @@ The main Compose stack exposes only the web application on loopback. PostgreSQL,
 docker compose --profile observability up --build -d --wait
 ```
 
-Use [local Grafana](http://localhost:3001) with user `admin` and the generated `GRAFANA_PASSWORD`. Prometheus scrapes the versioned API's service-level metrics on the internal network. The collector logs trace summaries locally and can be configured to export to a managed tracing service.
+Use the local dashboard with user `admin` and the generated `GRAFANA_PASSWORD`. Prometheus scrapes the API's service-level metrics on the internal network. The collector writes received OTLP spans to its local logs and can be configured to export to a managed tracing service. [Local Grafana](http://localhost:3001)
+
+From the repository root, supply `GRAFANA_PASSWORD` through your shell environment and run `python -m scripts.check_observability`. The script checks the provisioned dashboard, queries the Prometheus request counter through Grafana, and verifies that the collector received a trace for the same request ID found in the API log. Exported request spans contain route templates, status, method, and the generated request ID. Raw URLs, query strings, headers, and bodies stay outside the trace.
 
 ## Kubernetes
 
