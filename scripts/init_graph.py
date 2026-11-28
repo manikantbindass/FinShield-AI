@@ -1,7 +1,15 @@
 from apps.api.config import settings
 from services.graph_engine.graph import driver
 
-NODE_TYPES = ("Account", "Customer", "Device", "IPAddress", "Beneficiary", "Merchant", "Transaction")
+NODE_TYPES = (
+    "Account",
+    "Customer",
+    "Device",
+    "IPAddress",
+    "Beneficiary",
+    "Merchant",
+    "Transaction",
+)
 
 
 def main():

@@ -81,8 +81,15 @@ jobs:
         working-directory: apps/web
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
-      - run: npx playwright test --grep-invert 'captures the seeded'
+      - run: npx playwright test
+        env:
+          FINSHIELD_SCREENSHOT_DIR: ${{ runner.temp }}/finshield-screenshots
         working-directory: apps/web
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: workspace-screenshots
+          path: ${{ runner.temp }}/finshield-screenshots
       - if: failure()
         run: docker compose logs --tail=75 api web initialize
       - if: always()

@@ -24,7 +24,9 @@ def deployment(tmp_path_factory):
     configured = os.environ.get("FINSHIELD_TEST_DATABASE_URL")
     if configured and make_url(configured).database != "finshield_disposable_test":
         raise ValueError("Database tests require a dedicated finshield_disposable_test database")
-    return configured or f"sqlite:///{tmp_path_factory.mktemp('db').joinpath('suite.db').as_posix()}"
+    return (
+        configured or f"sqlite:///{tmp_path_factory.mktemp('db').joinpath('suite.db').as_posix()}"
+    )
 
 
 @pytest.fixture

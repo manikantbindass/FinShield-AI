@@ -83,9 +83,14 @@ def test_grounded_regulatory_and_control_chain(signed_in):
     assert result["sources"][0]["synthetic"] is True
     assert result["answer"].startswith("[1] ")
     document = client.get("/v1/regulatory/documents").json()[0]
-    candidates = client.get(f"/v1/regulatory/documents/{document['id']}/requirement-candidates").json()
-    assert any(candidate["chunk_id"] == result["sources"][0]["id"]
-               and "multi-factor" in candidate["statement"] for candidate in candidates)
+    candidates = client.get(
+        f"/v1/regulatory/documents/{document['id']}/requirement-candidates"
+    ).json()
+    assert any(
+        candidate["chunk_id"] == result["sources"][0]["id"]
+        and "multi-factor" in candidate["statement"]
+        for candidate in candidates
+    )
     no_evidence = client.post(
         "/v1/regulatory/query",
         headers=headers,
@@ -184,11 +189,19 @@ def test_cross_tenant_reference_is_never_resolved(signed_in):
 def test_record_then_score_a_pseudonymous_transaction(signed_in):
     client, headers, org = signed_in
     with Session(database(settings().database_url)) as db:
-        row = db.execute(select(s.transactions).where(s.transactions.c.org_id == org)
-                         .limit(1)).mappings().one()
+        row = (
+            db.execute(select(s.transactions).where(s.transactions.c.org_id == org).limit(1))
+            .mappings()
+            .one()
+        )
     body = {key: str(row[key]) for key in ("account_id", "beneficiary_id", "device_id", "ip_id")}
-    body.update(id=str(uuid4()), amount_minor=row["amount_minor"], currency="INR",
-                features=row["features"], occurred_at=utcnow().isoformat())
+    body.update(
+        id=str(uuid4()),
+        amount_minor=row["amount_minor"],
+        currency="INR",
+        features=row["features"],
+        occurred_at=utcnow().isoformat(),
+    )
     path = "/v1/fraud/transactions"
     assert client.post(path, headers=headers, json=body).status_code == 201
     assert client.post(path, headers=headers, json=body).status_code == 409
