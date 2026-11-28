@@ -81,7 +81,7 @@ jobs:
         run: |
           chmod a+w reports
           docker run --rm --network finshield-ai_default -v "$PWD/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://web:3000/ -m 1 -I -J zap.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: runtime-security-reports
