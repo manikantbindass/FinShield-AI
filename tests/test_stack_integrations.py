@@ -3,7 +3,7 @@ import logging
 from secrets import token_urlsafe
 
 import httpx
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -20,22 +20,24 @@ def test_otel_correlates_logs_and_uses_route_templates(caplog):
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     app = FastAPI(lifespan=telemetry_lifespan(provider))
-    instrument_requests(app, provider)
+    instrument_requests(app, provider, api_prefix="/v1")
+    router = APIRouter()
 
-    @app.get("/cases/{case_id}")
+    @router.get("/cases/{case_id}")
     def load_case(case_id: str):
         return {"id": case_id}
 
+    app.include_router(router, prefix="/v1")
     caplog.set_level(logging.INFO, logger="uvicorn.error")
     private_value = token_urlsafe(18)
     with TestClient(app) as client:
-        response = client.get(f"/cases/{private_value}", params={"query": private_value})
+        response = client.get(f"/v1/cases/{private_value}", params={"query": private_value})
         (span,) = exporter.get_finished_spans()
         assert response.status_code == 200
-        assert span.name == "GET /cases/{case_id}"
+        assert span.name == "GET /v1/cases/{case_id}"
         assert dict(span.attributes) == {
             "http.request.method": "GET",
-            "http.route": "/cases/{case_id}",
+            "http.route": "/v1/cases/{case_id}",
             "http.response.status_code": 200,
             "finshield.request_id": response.headers["x-request-id"],
         }

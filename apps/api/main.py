@@ -14,6 +14,7 @@ from apps.api.telemetry import instrument_requests, telemetry_lifespan, trace_pr
 from services.graph_engine.graph import driver
 
 MAX_BODY = 2_100_000
+API_PREFIX = "/v1"
 
 
 class RequestGuard:
@@ -83,9 +84,9 @@ def create_app():
         regulatory.router,
         governance.router,
     ):
-        app.include_router(router, prefix="/v1")
+        app.include_router(router, prefix=API_PREFIX)
     app.add_middleware(RequestGuard)
-    instrument_requests(app, provider)
+    instrument_requests(app, provider, api_prefix=API_PREFIX)
 
     @app.exception_handler(RequestValidationError)
     async def sanitized_validation_error(_request, error):

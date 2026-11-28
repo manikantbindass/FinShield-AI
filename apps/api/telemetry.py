@@ -40,8 +40,9 @@ def telemetry_lifespan(provider: TracerProvider | None):
     return lifespan
 
 
-def instrument_requests(app: FastAPI, provider: TracerProvider | None) -> None:
+def instrument_requests(app: FastAPI, provider: TracerProvider | None, *, api_prefix: str) -> None:
     tracer = provider.get_tracer(__name__) if provider else None
+    api_root = api_prefix + "/"
 
     @app.middleware("http")
     async def observe(request: Request, call_next):
@@ -66,6 +67,14 @@ def instrument_requests(app: FastAPI, provider: TracerProvider | None) -> None:
                 return response
             finally:
                 route = getattr(request.scope.get("route"), "path", "unmatched")
+                # Recent FastAPI versions expose the original router path in the scope,
+                # while older versions include the mount prefix in the route object.
+                if (
+                    route != "unmatched"
+                    and request.url.path.startswith(api_root)
+                    and not route.startswith(api_root)
+                ):
+                    route = api_prefix + route
                 duration = perf_counter() - started
                 requests.labels(route, str(status)).inc()
                 latency.labels(route).observe(duration)

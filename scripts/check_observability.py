@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import subprocess
+from contextlib import suppress
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -70,19 +71,18 @@ def main():
     headers = {"Authorization": f"Basic {auth}"}
     identifier = request_id()
     deadline = monotonic() + 60
+    metric_found = trace_found = False
     while monotonic() < deadline:
-        try:
-            if check_metrics(headers) and check_trace(identifier):
-                print(
-                    f"Grafana dashboard, Prometheus metric, and OTLP trace verified for {identifier}"
-                )
-                return
-        except (URLError, TimeoutError):
-            # Provisioning and the first Prometheus scrape can lag behind Compose startup.
-            pass
+        # Provisioning and the first Prometheus scrape can lag behind Compose startup.
+        with suppress(URLError, TimeoutError):
+            metric_found = metric_found or check_metrics(headers)
+        trace_found = trace_found or check_trace(identifier)
+        if metric_found and trace_found:
+            print(f"Grafana dashboard, Prometheus metric, and OTLP trace verified for {identifier}")
+            return
         sleep(2)
     raise SystemExit(
-        "The Grafana metric and correlated OTLP trace did not both appear in 60 seconds"
+        f"Observability check timed out: Grafana metric={metric_found}, trace={trace_found}"
     )
 
 
