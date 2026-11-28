@@ -53,9 +53,13 @@ For local Python/Node development, testing, and dependency updates, see [Develop
 | Cyber risk | Defensive analysis of authentication, endpoint, credential, and privilege-change signals |
 | Operations | Alerts, aggregate JSON reports, identity administration, model review history, audit records, metrics, and tracing |
 
-### Screenshots
+### Risk overview
 
-The browser workflow captures the seeded **Risk Overview** and **Risk Networks** screens as a downloadable artifact. [GitHub Actions](https://github.com/manikantbindass/FinShield-AI/actions/workflows/ci.yml)
+![FinShield AI dashboard with synthetic score cards, daily risk trend, networks, and recent incidents](docs/assets/dashboard.png)
+
+### Risk networks
+
+![FinShield AI Risk Networks explorer showing synthetic accounts and directed transfer relationships](docs/assets/risk-network.png)
 
 ## Architecture
 

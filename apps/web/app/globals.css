@@ -97,7 +97,7 @@ h3 { font-size: 15px; font-weight: 670; }
 .primary-score .metric-icon { background: #304a75; color: #d5e5ff; }
 .score-number { font-size: 35px; font-weight: 730; letter-spacing: -.04em; line-height: 1; margin-top: 9px; font-variant-numeric: tabular-nums; }
 .score-number span { font-size: 12px; color: var(--muted); margin-left: 5px; font-weight: 580; letter-spacing: 0; }
-.primary-score .score-number span, .primary-score p { color: #b9cce9; }
+.primary-score .score-number span, .score-card.primary-score p { color: #b9cce9; }
 .score-bar { height: 5px; background: #edf1f7; border-radius: 6px; overflow: hidden; margin: 12px 0 7px; }
 .primary-score .score-bar { background: #304667; }
 .score-bar div { border-radius: inherit; height: 100%; }

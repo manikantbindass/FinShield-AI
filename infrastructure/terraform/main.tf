@@ -51,6 +51,8 @@ resource "aws_db_instance" "main" {
   final_snapshot_identifier   = "${var.name}-final"
   copy_tags_to_snapshot       = true
   auto_minor_version_upgrade  = true
+
+  enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
 }
 
 resource "aws_elasticache_serverless_cache" "main" {
