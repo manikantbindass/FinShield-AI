@@ -7,6 +7,11 @@ from apps.api.schema_v3 import metadata as workspace_metadata
 
 metadata = [workspace_metadata, iam_metadata]
 
+
+def sqlite_objects(obj, _name, type_, _reflected, _compare_to):
+    return type_ != "index" or obj.dialect_options["postgresql"].get("using") != "hnsw"
+
+
 url = settings().database_url
 if context.is_offline_mode():
     context.configure(url=url, target_metadata=metadata, literal_binds=True)
@@ -22,7 +27,10 @@ else:
                 with connection.begin():
                     connection.exec_driver_sql("BEGIN IMMEDIATE")
                     context.configure(
-                        connection=connection, target_metadata=metadata, render_as_batch=True
+                        connection=connection,
+                        target_metadata=metadata,
+                        render_as_batch=True,
+                        include_object=sqlite_objects,
                     )
                     context.run_migrations()
                     if connection.exec_driver_sql("PRAGMA foreign_key_check").first():

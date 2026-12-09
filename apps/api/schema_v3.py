@@ -40,6 +40,9 @@ metadata = sa.MetaData(naming_convention=base.metadata.naming_convention)
 for original in base.metadata.sorted_tables:
     original.to_metadata(metadata)
 tables = metadata.tables
+for index in tables["regulatory_chunks"].indexes:
+    if index.dialect_options["postgresql"].get("using") == "hnsw":
+        index.ddl_if(dialect="postgresql")
 
 for name, checks in CHECKS.items():
     for key, condition in checks.items():

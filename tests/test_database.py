@@ -82,6 +82,7 @@ def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypa
             index["name"] for index in inspect(engine).get_indexes("transactions")
         }
         command.upgrade(migration, "head")
+        command.check(migration)
         with Session(engine) as db:
             assert (
                 db.execute(select(s.transactions).where(s.transactions.c.id == transfer["id"]))
