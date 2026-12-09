@@ -9,6 +9,6 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     baseURL: process.env.FINSHIELD_WEB_ORIGIN || "http://localhost:3000",
     channel: process.env.PLAYWRIGHT_CHANNEL || undefined,
-    trace: "retain-on-failure",
+    trace: "off",
   },
 });

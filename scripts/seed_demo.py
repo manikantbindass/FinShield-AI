@@ -1,13 +1,18 @@
 from datetime import date
+from getpass import getpass
 from pathlib import Path
+from sys import stdin
 
+from argon2 import Type, extract_parameters
+from argon2.exceptions import InvalidHashError
 from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
-from apps.api.auth import ROLE_GRANTS, hasher
+from apps.api.auth import ROLE_GRANTS
 from apps.api.config import settings
 from apps.api.db import add, audit, database, utcnow
+from apps.api.passwords import hasher
 from ml.datasets.synthetic import identity, records
 from services.compliance_engine.retrieval import ingest
 from services.fraud_engine.scoring import FraudFeatures, score_fraud
@@ -47,7 +52,7 @@ def sync_roles(db):
     return roles
 
 
-def seed(db, email, password, customers=160, count=1440, *, at=None):
+def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
     org_id = identity(DEMO_SEED, "org")
     if db.get_bind().dialect.name == "postgresql":
         from sqlalchemy import text
@@ -62,7 +67,7 @@ def seed(db, email, password, customers=160, count=1440, *, at=None):
         s.users,
         org_id=org_id,
         email=email.lower(),
-        password_hash=hasher.hash(password),
+        password_hash=password_hash,
         role_id=roles["SUPER_ADMIN"],
     )
     for name, row in records(customers, count, 0.13, DEMO_SEED, at or utcnow()):
@@ -156,16 +161,25 @@ def seed(db, email, password, customers=160, count=1440, *, at=None):
 
 def main():
     config = settings()
-    if (
-        not config.demo_mode
-        or not config.demo_admin_password
-        or len(config.demo_admin_password) < 14
-    ):
-        raise SystemExit(
-            "Set DEMO_MODE=true and supply DEMO_ADMIN_PASSWORD with at least 14 characters"
-        )
+    if not config.demo_mode:
+        raise SystemExit("Set DEMO_MODE=true to seed the synthetic workspace")
+    if config.demo_admin_password_hash:
+        password_hash = config.demo_admin_password_hash.get_secret_value()
+        try:
+            kind = extract_parameters(password_hash).type
+        except InvalidHashError:
+            kind = None
+        if kind != Type.ID:
+            raise SystemExit("DEMO_ADMIN_PASSWORD_HASH must be an Argon2id hash")
+    else:
+        if not stdin.isatty():
+            raise SystemExit("Supply DEMO_ADMIN_PASSWORD_HASH or run the seed interactively")
+        password = getpass("New local demo password: ")
+        if not 14 <= len(password) <= 256:
+            raise SystemExit("Use a password of 14 to 256 characters")
+        password_hash = hasher.hash(password)
     with Session(database(config.database_url)) as db, db.begin():
-        seed(db, config.demo_admin_email, config.demo_admin_password)
+        seed(db, config.demo_admin_email, password_hash)
     print("Synthetic workspace initialized")
 
 

@@ -4,6 +4,7 @@ const config: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
   agentRules: false,
+  experimental: { agentUpgrade: false },
   devIndicators: false,
   async headers() {
     return [{

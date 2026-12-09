@@ -1,17 +1,17 @@
 import hashlib
 from collections import defaultdict, deque
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
+from enum import StrEnum
 from functools import lru_cache
 from secrets import compare_digest, token_urlsafe
 from threading import Lock
 from time import monotonic
 from uuid import UUID
 
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
+from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from redis import Redis
 from redis.exceptions import RedisError
 from sqlalchemy import delete, select, update
@@ -19,13 +19,17 @@ from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
 from apps.api.config import settings
-from apps.api.db import audit, aware, session, utcnow
+from apps.api.db import add, audit, aware, session, utcnow
+from apps.api.iam_schema_v1 import login_state, session_assurance
+from apps.api.passwords import hasher
 
 router = APIRouter(prefix="/auth", tags=["identity"])
 COOKIE = "finshield_session"
 CSRF_COOKIE = "finshield_csrf"
 SESSION_SECONDS = 8 * 3600
-hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
+LOGIN_WINDOW_SECONDS = 900
+LOGIN_ATTEMPT_LIMIT = 24
+ACCOUNT_FAILURE_LIMIT = 8
 dummy_password = hasher.hash(token_urlsafe(36))
 VIEW = {"dashboard:read"}
 FRAUD = {"fraud:read", "fraud:score", "graph:read", "investigation:read", "investigation:write"}
@@ -46,6 +50,11 @@ ROLE_GRANTS = {
 }
 
 
+class Assurance(StrEnum):
+    PASSWORD = "PASSWORD"
+    MFA = "MFA"
+
+
 @dataclass(frozen=True)
 class Principal:
     id: UUID
@@ -55,12 +64,13 @@ class Principal:
     permissions: frozenset[str]
     session_id: UUID
     csrf_hash: str
+    assurance: Assurance
 
 
 class Credentials(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
     email: str = Field(min_length=3, max_length=254, pattern=r"^[^\s@]+@[^\s@]+$")
-    password: str = Field(min_length=1, max_length=256)
+    password: SecretStr = Field(min_length=1, max_length=256)
 
 
 def digest(token: str):
@@ -70,7 +80,7 @@ def digest(token: str):
 def verified(password: str, encoded: str):
     try:
         return hasher.verify(encoded, password)
-    except VerificationError:
+    except (InvalidHashError, VerificationError):
         return False
 
 
@@ -134,20 +144,26 @@ def principal(request: Request, db: Session = Depends(session)) -> Principal:
             s.users.c.org_id,
             s.users.c.email,
             s.users.c.role_id,
+            s.users.c.mfa_required,
             s.roles.c.name,
             s.sessions.c.id.label("session_id"),
             s.sessions.c.csrf_hash,
             s.sessions.c.expires_at,
+            session_assurance.c.level,
         )
         .join_from(s.sessions, s.users, s.sessions.c.user_id == s.users.c.id)
         .join(s.roles, s.users.c.role_id == s.roles.c.id)
+        .outerjoin(session_assurance, session_assurance.c.session_id == s.sessions.c.id)
         .where(
             s.sessions.c.token_hash == digest(token),
             s.users.c.active,
-            s.users.c.mfa_required.is_(False),
         )
     ).first()
-    if not row or aware(row.expires_at) <= utcnow():
+    if (
+        not row
+        or aware(row.expires_at) <= utcnow()
+        or (row.mfa_required and row.level != Assurance.MFA)
+    ):
         raise HTTPException(401, "Authentication required")
     grants = db.execute(
         select(s.permissions.c.name)
@@ -158,20 +174,41 @@ def principal(request: Request, db: Session = Depends(session)) -> Principal:
         .where(s.role_permissions.c.role_id == row.role_id)
     ).scalars()
     actor = Principal(
-        row.id, row.org_id, row.email, row.name, frozenset(grants), row.session_id, row.csrf_hash
+        row.id,
+        row.org_id,
+        row.email,
+        row.name,
+        frozenset(grants),
+        row.session_id,
+        row.csrf_hash,
+        Assurance(row.level or Assurance.PASSWORD),
     )
-    if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        origin_guard(request)
-        csrf = request.headers.get("x-csrf-token", "")
-        if not csrf or len(csrf) > 128 or not compare_digest(digest(csrf), actor.csrf_hash):
-            raise HTTPException(403, "CSRF verification failed")
     limit(f"api:{actor.id}", 180, 60)
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        try:
+            origin_guard(request)
+            csrf = request.headers.get("x-csrf-token", "")
+            if not csrf or len(csrf) > 128 or not compare_digest(digest(csrf), actor.csrf_hash):
+                raise HTTPException(403, "CSRF verification failed")
+        except HTTPException:
+            audit(db, actor.org_id, actor.id, "auth.csrf", outcome="DENIED")
+            db.commit()
+            raise
     return actor
 
 
 def require(permission: str):
-    def authorize(actor: Principal = Depends(principal)):
+    def authorize(actor: Principal = Depends(principal), db: Session = Depends(session)):
         if permission not in actor.permissions:
+            audit(
+                db,
+                actor.org_id,
+                actor.id,
+                "auth.authorize",
+                outcome="DENIED",
+                permission=permission,
+            )
+            db.commit()
             raise HTTPException(403, "Insufficient permission")
         return actor
 
@@ -184,55 +221,66 @@ def profile(actor: Principal):
         "org_id": actor.org_id,
         "email": actor.email,
         "role": actor.role,
+        "assurance": actor.assurance,
         "permissions": sorted(actor.permissions),
     }
 
 
-@router.post("/login")
-def login(body: Credentials, request: Request, response: Response, db: Session = Depends(session)):
-    origin_guard(request)
-    email = body.email.lower()
-    address = request.client.host if request.client else "unknown"
-    limit(f"login:ip:{address}", 60, 60)
-    limit(f"login:account:{email}", 8, 900)
-    row = (
-        db.execute(select(s.users).where(s.users.c.email == email).with_for_update())
-        .mappings()
-        .first()
-    )
-    if not verified(body.password, row["password_hash"] if row else dummy_password) or (
-        not row or not row["active"] or row["mfa_required"]
-    ):
-        if row:
-            audit(db, row["org_id"], row["id"], "auth.login", outcome="DENIED")
-            db.commit()
+def record_failure(db: Session, user, state, now: datetime) -> None:
+    window = timedelta(seconds=LOGIN_WINDOW_SECONDS)
+    same_window = state is not None and aware(state["window_started_at"]) + window > now
+    attempts = state["failed_attempts"] + 1 if same_window else 1
+    locked = attempts >= ACCOUNT_FAILURE_LIMIT
+    values = {
+        "failed_attempts": attempts,
+        "window_started_at": state["window_started_at"] if same_window else now,
+        "locked_until": now + window if locked else None,
+    }
+    if state is None:
+        db.execute(login_state.insert().values(user_id=user["id"], **values))
+    else:
+        db.execute(update(login_state).where(login_state.c.user_id == user["id"]).values(**values))
+    if locked:
+        audit(db, user["org_id"], user["id"], "auth.lockout", outcome="SUCCESS")
+
+
+def issue_session(
+    db: Session,
+    user,
+    request: Request,
+    response: Response,
+    *,
+    assurance: Assurance,
+    now: datetime,
+) -> None:
+    """Called by server-side authenticators after they verify the required factors."""
+    if not user["active"] or (user["mfa_required"] and assurance != Assurance.MFA):
         raise HTTPException(401, "Invalid credentials or account unavailable")
-    if hasher.check_needs_rehash(row["password_hash"]):
-        db.execute(
-            update(s.users)
-            .where(s.users.c.id == row["id"])
-            .values(
-                password_hash=hasher.hash(body.password),
-            )
-        )
     existing = request.cookies.get(cookie_name(COOKIE), "")
     db.execute(
         delete(s.sessions).where(
             (s.sessions.c.token_hash == digest(existing))
-            | ((s.sessions.c.user_id == row["id"]) & (s.sessions.c.expires_at <= utcnow())),
+            | ((s.sessions.c.user_id == user["id"]) & (s.sessions.c.expires_at <= now)),
         )
     )
     token, csrf = token_urlsafe(32), token_urlsafe(32)
+    session_id = add(
+        db,
+        s.sessions,
+        org_id=user["org_id"],
+        user_id=user["id"],
+        token_hash=digest(token),
+        csrf_hash=digest(csrf),
+        expires_at=now + timedelta(seconds=SESSION_SECONDS),
+    )
     db.execute(
-        s.sessions.insert().values(
-            org_id=row["org_id"],
-            user_id=row["id"],
-            token_hash=digest(token),
-            csrf_hash=digest(csrf),
-            expires_at=utcnow() + timedelta(seconds=SESSION_SECONDS),
+        session_assurance.insert().values(
+            session_id=session_id,
+            level=assurance.value,
+            verified_at=now,
         )
     )
-    audit(db, row["org_id"], row["id"], "auth.login")
+    audit(db, user["org_id"], user["id"], "auth.login", assurance=assurance.value)
     db.commit()
     for name, value, http_only in ((COOKIE, token, True), (CSRF_COOKIE, csrf, False)):
         response.set_cookie(
@@ -244,6 +292,53 @@ def login(body: Credentials, request: Request, response: Response, db: Session =
             samesite="strict",
             path="/",
         )
+
+
+@router.post("/login")
+def login(body: Credentials, request: Request, response: Response, db: Session = Depends(session)):
+    origin_guard(request)
+    email = body.email.lower()
+    address = request.client.host if request.client else "unknown"
+    limit(f"login:ip:{address}", 60, 60)
+    limit(f"login:account:{email}", LOGIN_ATTEMPT_LIMIT, LOGIN_WINDOW_SECONDS)
+    if db.get_bind().dialect.name == "sqlite":
+        # SQLite lacks row locks. Serialize the local check and update as a write transaction.
+        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    row = (
+        db.execute(select(s.users).where(s.users.c.email == email).with_for_update())
+        .mappings()
+        .first()
+    )
+    state = (
+        db.execute(select(login_state).where(login_state.c.user_id == row["id"])).mappings().first()
+        if row
+        else None
+    )
+    now = utcnow()
+    locked = (
+        state is not None
+        and state["locked_until"] is not None
+        and aware(state["locked_until"]) > now
+    )
+    eligible = row is not None and row["active"] and not locked
+    password = body.password.get_secret_value()
+    valid = verified(password, row["password_hash"] if eligible else dummy_password)
+    if not eligible or not valid or row["mfa_required"]:
+        if row:
+            if eligible and not valid:
+                record_failure(db, row, state, now)
+            audit(db, row["org_id"], row["id"], "auth.login", outcome="DENIED")
+            db.commit()
+        raise HTTPException(401, "Invalid credentials or account unavailable")
+    if state is not None:
+        db.execute(delete(login_state).where(login_state.c.user_id == row["id"]))
+    if hasher.check_needs_rehash(row["password_hash"]):
+        db.execute(
+            update(s.users)
+            .where(s.users.c.id == row["id"])
+            .values(password_hash=hasher.hash(password))
+        )
+    issue_session(db, row, request, response, assurance=Assurance.PASSWORD, now=now)
     return {"authenticated": True}
 
 

@@ -2,7 +2,10 @@ from alembic import context
 
 from apps.api.config import settings
 from apps.api.db import database
-from apps.api.schema_v1 import metadata
+from apps.api.iam_schema_v1 import metadata as iam_metadata
+from apps.api.schema_v1 import metadata as base_metadata
+
+metadata = [base_metadata, iam_metadata]
 
 url = settings().database_url
 if context.is_offline_mode():

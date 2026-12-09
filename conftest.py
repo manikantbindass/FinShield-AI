@@ -13,6 +13,7 @@ from apps.api import auth
 from apps.api.config import settings
 from apps.api.db import database
 from apps.api.main import create_app
+from apps.api.passwords import hasher
 from scripts.seed_demo import seed
 
 EMAIL = "admin@example.invalid"
@@ -57,7 +58,7 @@ def workspace(monkeypatch, deployment):
         command.downgrade(migration, "base")
         command.upgrade(migration, "head")
         with Session(database(deployment)) as db, db.begin():
-            org = seed(db, EMAIL, password, customers=28, count=220)
+            org = seed(db, EMAIL, hasher.hash(password), customers=28, count=220)
         try:
             yield create_app(), org, password
         finally:

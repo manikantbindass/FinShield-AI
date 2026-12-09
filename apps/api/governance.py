@@ -2,15 +2,16 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import Field
+from pydantic import Field, SecretStr
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
 from apps.api.analytics import mapping_rows, one
-from apps.api.auth import Credentials, Principal, hasher, require
+from apps.api.auth import Credentials, Principal, require
 from apps.api.db import add, audit, session
+from apps.api.passwords import hasher
 from apps.api.regulatory import StrictInput, Text
 
 router = APIRouter(tags=["governance"])
@@ -27,7 +28,7 @@ Role = Literal[
 
 
 class NewUser(Credentials):
-    password: str = Field(min_length=14, max_length=256)
+    password: SecretStr = Field(min_length=14, max_length=256)
     role: Role
 
 
@@ -127,7 +128,7 @@ def create_user(
             org_id=actor.org_id,
             email=body.email.lower(),
             role_id=role,
-            password_hash=hasher.hash(body.password),
+            password_hash=hasher.hash(body.password.get_secret_value()),
         )
         audit(db, actor.org_id, actor.id, "user.create", row, role=body.role)
         db.commit()

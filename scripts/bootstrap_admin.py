@@ -5,9 +5,10 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
-from apps.api.auth import Credentials, hasher
+from apps.api.auth import Credentials
 from apps.api.config import settings
 from apps.api.db import add, audit, database
+from apps.api.passwords import hasher
 from scripts.seed_demo import sync_roles
 
 
@@ -39,7 +40,7 @@ def main():
             org_id=org_id,
             role_id=roles["SUPER_ADMIN"],
             email=credentials.email.lower(),
-            password_hash=hasher.hash(credentials.password),
+            password_hash=hasher.hash(credentials.password.get_secret_value()),
         )
         audit(db, org_id, actor, "organization.bootstrap")
     print(f"Created organization {org_id}")

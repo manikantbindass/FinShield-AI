@@ -11,10 +11,23 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("renders live metrics, navigation and risk explanations", async ({ page }) => {
+  const nav = page.getByRole("navigation", { name: "Workspace" });
+  await expect(nav.getByRole("link")).toHaveText([
+    "Dashboard", "Fraud Intelligence", "Risk Networks", "Investigations", "Regulatory Intelligence",
+    "Compliance", "Cyber Risk", "AI Governance", "Models", "Alerts", "Audit Logs", "Reports", "Administration",
+  ]);
+  await expect(nav.getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
+  const summary = await (await page.request.get("/api/v1/dashboard")).json();
+  await expect(page.getByRole("region", { name: "Overall Risk Score" })).toContainText(String(summary.scores.overall));
   await expect(page.getByText("Suspicious Transactions", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Cyber", exact: true }).click();
-  await expect(page.getByText("Cyber risk · 0–100 scale")).toBeVisible();
-  await page.getByLabel("Trend period").selectOption("7");
+  await expect(page.getByRole("heading", { name: "Top Risk Networks" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Recent Incidents" })).toBeVisible();
+  const period = page.getByLabel("Trend period");
+  await period.selectOption("7");
+  await expect(period).toHaveValue("7");
+  for (const name of ["Risk Trend", "Fraud Trend", "Cyber Trend"]) {
+    await expect(page.getByRole("region", { name, exact: true }).locator(".recharts-surface").first()).toBeVisible();
+  }
   await page.getByRole("link", { name: "Fraud Intelligence" }).click();
   await expect(page.getByRole("heading", { name: "Transaction activity" })).toBeVisible();
   await page.getByRole("button", { name: "Explain", exact: true }).first().click();
@@ -37,8 +50,19 @@ test("returns cited evidence and respects source abstention", async ({ page }) =
 
 test("mobile navigation and logout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("button", { name: "Open menu" }).click();
-  await page.getByRole("link", { name: "Compliance", exact: true }).click();
+  const openMenu = page.getByRole("button", { name: "Open menu" });
+  const drawer = page.getByRole("dialog", { name: "Workspace navigation" });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
+  await openMenu.click();
+  await expect(drawer).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect.poll(() => drawer.evaluate((element) => element.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(openMenu).toBeFocused();
+  await openMenu.click();
+  await drawer.getByRole("link", { name: "Compliance", exact: true }).click();
+  await expect(drawer).toBeHidden();
   await expect(page.getByRole("heading", { name: "Compliance", exact: true })).toBeVisible();
   await page.getByLabel("Account menu").click();
   await page.getByRole("button", { name: "Sign out" }).click();
