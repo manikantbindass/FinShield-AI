@@ -39,7 +39,7 @@ def main():
             org_id=org_id,
             role_id=roles["SUPER_ADMIN"],
             email=credentials.email.lower(),
-            password_hash=hasher.hash(credentials.password),
+            password_hash=hasher.hash(credentials.password.get_secret_value()),
         )
         audit(db, org_id, actor, "organization.bootstrap")
     print(f"Created organization {org_id}")

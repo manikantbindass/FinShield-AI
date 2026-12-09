@@ -2,7 +2,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import Field
+from pydantic import Field, SecretStr
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -27,7 +27,7 @@ Role = Literal[
 
 
 class NewUser(Credentials):
-    password: str = Field(min_length=14, max_length=256)
+    password: SecretStr = Field(min_length=14, max_length=256)
     role: Role
 
 
@@ -127,7 +127,7 @@ def create_user(
             org_id=actor.org_id,
             email=body.email.lower(),
             role_id=role,
-            password_hash=hasher.hash(body.password),
+            password_hash=hasher.hash(body.password.get_secret_value()),
         )
         audit(db, actor.org_id, actor.id, "user.create", row, role=body.role)
         db.commit()
