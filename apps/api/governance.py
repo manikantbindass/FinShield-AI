@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
 from apps.api.analytics import mapping_rows, one
-from apps.api.auth import Credentials, Principal, hasher, require
+from apps.api.auth import Credentials, Principal, require
 from apps.api.db import add, audit, session
+from apps.api.passwords import hasher
 from apps.api.regulatory import StrictInput, Text
 
 router = APIRouter(tags=["governance"])

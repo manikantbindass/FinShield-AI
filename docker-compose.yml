@@ -67,7 +67,7 @@ services:
       DATABASE_URL: postgresql+psycopg://finshield:${POSTGRES_PASSWORD:?Run scripts.configure_demo}@postgres:5432/finshield
       DEMO_MODE: "true"
       DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-analyst@example.invalid}
-      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Run scripts.configure_demo}
+      DEMO_ADMIN_PASSWORD_HASH: ${DEMO_ADMIN_PASSWORD_HASH:?Run scripts.configure_demo}
       NEO4J_URI: bolt://neo4j:7687
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Run scripts.configure_demo}
     depends_on:

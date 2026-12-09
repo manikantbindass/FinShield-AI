@@ -10,14 +10,11 @@ source .venv/bin/activate
 python -m pip install -c requirements.lock -e '.[dev,ml]'
 alembic upgrade head
 export DEMO_MODE=true
-read -rs DEMO_ADMIN_PASSWORD
-export DEMO_ADMIN_PASSWORD
 python -m scripts.seed_demo
-unset DEMO_ADMIN_PASSWORD
 uvicorn apps.api.main:app --no-access-log
 ```
 
-On Windows activate with `.venv\Scripts\Activate.ps1` and set environment variables for the shell with `$env:VARIABLE = ...`. The development datastore is `finshield.db`. The seed runs once and preserves the original password on reruns. If using the Compose `.env`, leave its credentials out of log output.
+On Windows activate with `.venv\Scripts\Activate.ps1` and set environment variables for the shell with `$env:VARIABLE = ...`. The development datastore is `finshield.db`. The seed prompts for the demo password when no hash is configured and preserves the original password on reruns. If using the Compose `.env`, leave its credentials out of log output.
 
 In a second terminal, start the web app.
 

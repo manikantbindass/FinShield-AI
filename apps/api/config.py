@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     secure_cookies: bool = False
     demo_mode: bool = False
     demo_admin_email: str = "analyst@example.invalid"
-    demo_admin_password: str | None = None
+    demo_admin_password_hash: SecretStr | None = None
     model_path: str | None = None
     llm_base_url: str | None = None
     llm_api_key: SecretStr | None = None

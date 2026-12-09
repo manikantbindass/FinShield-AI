@@ -9,7 +9,6 @@ from threading import Lock
 from time import monotonic
 from uuid import UUID
 
-from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -22,6 +21,7 @@ from apps.api import schema_v1 as s
 from apps.api.config import settings
 from apps.api.db import add, audit, aware, session, utcnow
 from apps.api.iam_schema_v1 import login_state, session_assurance
+from apps.api.passwords import hasher
 
 router = APIRouter(prefix="/auth", tags=["identity"])
 COOKIE = "finshield_session"
@@ -30,7 +30,6 @@ SESSION_SECONDS = 8 * 3600
 LOGIN_WINDOW_SECONDS = 900
 LOGIN_ATTEMPT_LIMIT = 24
 ACCOUNT_FAILURE_LIMIT = 8
-hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 dummy_password = hasher.hash(token_urlsafe(36))
 VIEW = {"dashboard:read"}
 FRAUD = {"fraud:read", "fraud:score", "graph:read", "investigation:read", "investigation:write"}

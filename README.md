@@ -23,11 +23,14 @@ FinShield AI brings explainable transaction scoring, transfer-network analytics,
 Requires Docker with Linux containers, Docker Compose v2, and Python 3.12 or later.
 
 ```bash
+python -m pip install -c requirements.lock argon2-cffi
 python -m scripts.configure_demo
 docker compose up --build -d --wait
 ```
 
 Open [http://localhost:3000](http://localhost:3000), sign in as `analyst@example.invalid`, and enter the password you chose. The initialization job applies migrations and creates the synthetic workspace. Use the exact hostname `localhost` for browser sign-in.
+
+For a demo `.env` from an earlier version, run `python -m scripts.configure_demo --migrate` before starting Compose. It replaces the stored sign-in password with its Argon2id hash and keeps your existing sign-in password and datastore settings.
 
 1. Open **Fraud Intelligence** and select **Explain** to see the score factors for a transaction.
 2. Open **Risk Networks** to inspect transfer edges, shared-device signals, and circular transfer candidates.

@@ -52,7 +52,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m scripts.configure_demo --generate-password
+      - run: python -m pip install -c requirements.lock argon2-cffi
+      - run: python -m scripts.configure_demo --generate-password >/dev/null
       - run: docker compose up --build --detach --wait --wait-timeout 250
       - name: API image SBOM
         run: |

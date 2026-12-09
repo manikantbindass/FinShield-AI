@@ -73,23 +73,20 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
-      - name: Prepare disposable demo secrets
-        run: |
-          python -m scripts.configure_demo --generate-password
-          value="$(sed -n 's/^DEMO_ADMIN_PASSWORD=//p' .env)"
-          echo "::add-mask::$value"
-          echo "DEMO_ADMIN_PASSWORD=$value" >> "$GITHUB_ENV"
-      - run: docker compose up --build --detach --wait --wait-timeout 250
-      - name: Verify the observability profile
-        run: GRAFANA_PASSWORD="$(sed -n 's/^GRAFANA_PASSWORD=//p' .env)" python -m scripts.check_observability
+      - run: python -m pip install -c requirements.lock argon2-cffi
       - run: npm ci
         working-directory: apps/web
       - run: npx playwright install --with-deps chromium
         working-directory: apps/web
-      - run: npx playwright test
+      - name: Test the seeded workspace and observability profile
+        run: |
+          demo_password="$(python -m scripts.configure_demo --generate-password)"
+          docker compose up --build --detach --wait --wait-timeout 250
+          GRAFANA_PASSWORD="$(sed -n 's/^GRAFANA_PASSWORD=//p' .env)" python -m scripts.check_observability
+          cd apps/web
+          DEMO_ADMIN_PASSWORD="$demo_password" npx playwright test
         env:
           FINSHIELD_SCREENSHOT_DIR: ${{ runner.temp }}/finshield-screenshots
-        working-directory: apps/web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
