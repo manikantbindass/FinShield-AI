@@ -5,7 +5,7 @@ from sys import stdin
 
 from argon2 import Type, extract_parameters
 from argon2.exceptions import InvalidHashError
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, text
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
@@ -14,6 +14,7 @@ from apps.api.config import settings
 from apps.api.db import add, audit, database, utcnow
 from apps.api.passwords import hasher
 from ml.datasets.synthetic import identity, records
+from scripts.seed_demo_history import seed_history
 from services.compliance_engine.retrieval import ingest
 from services.fraud_engine.scoring import FraudFeatures, score_fraud
 from services.risk_engine.cyber import CyberSignals, score_event
@@ -54,11 +55,11 @@ def sync_roles(db):
 
 def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
     org_id = identity(DEMO_SEED, "org")
+    at = at or utcnow()
     if db.get_bind().dialect.name == "postgresql":
-        from sqlalchemy import text
-
         db.execute(text("SELECT pg_advisory_xact_lock(41701)"))
     if db.scalar(select(s.organizations.c.id).where(s.organizations.c.id == org_id)):
+        seed_history(db, org_id, DEMO_SEED, at)
         return org_id
     roles = sync_roles(db)
     add(db, s.organizations, id=org_id, name="Synthetic Banking Workspace")
@@ -70,7 +71,7 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         password_hash=password_hash,
         role_id=roles["SUPER_ADMIN"],
     )
-    for name, row in records(customers, count, 0.13, DEMO_SEED, at or utcnow()):
+    for name, row in records(customers, count, 0.13, DEMO_SEED, at):
         db.execute(insert(s.metadata.tables[name]), row)
         if name == "transactions":
             result = score_fraud(FraudFeatures.model_validate(row["features"]))
@@ -156,6 +157,7 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         },
     )
     audit(db, org_id, actor, "demo.seed")
+    seed_history(db, org_id, DEMO_SEED, at)
     return org_id
 
 

@@ -39,7 +39,7 @@ def test_overview_and_related_analytics(signed_in):
 
 def test_investigation_requires_a_second_user(signed_in):
     client, headers, _ = signed_in
-    row = client.get("/v1/incidents").json()[0]
+    row = next(item for item in client.get("/v1/incidents").json() if item["state"] == "OPEN")
     report = client.post(f"/v1/incidents/{row['id']}/investigation", headers=headers)
     assert report.status_code == 201
     assert report.json()["report"]["evidence"]
@@ -149,7 +149,7 @@ def test_grounded_regulatory_and_control_chain(signed_in):
 
 def test_model_governance_and_alert_triage(signed_in):
     client, headers, _ = signed_in
-    model = client.get("/v1/models").json()[0]
+    model = next(item for item in client.get("/v1/models").json() if item["status"] == "CANDIDATE")
     path = f"/v1/models/{model['id']}/review"
     data = {
         "status": "APPROVED",
