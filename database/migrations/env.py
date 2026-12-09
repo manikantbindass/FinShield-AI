@@ -3,9 +3,9 @@ from alembic import context
 from apps.api.config import settings
 from apps.api.db import database
 from apps.api.iam_schema_v1 import metadata as iam_metadata
-from apps.api.schema_v1 import metadata as base_metadata
+from apps.api.schema_v3 import metadata as workspace_metadata
 
-metadata = [base_metadata, iam_metadata]
+metadata = [workspace_metadata, iam_metadata]
 
 url = settings().database_url
 if context.is_offline_mode():
@@ -14,6 +14,22 @@ if context.is_offline_mode():
         context.run_migrations()
 else:
     with database(url).connect() as connection:
-        context.configure(connection=connection, target_metadata=metadata)
-        with context.begin_transaction():
-            context.run_migrations()
+        if connection.dialect.name == "sqlite":
+            # Batch migrations rebuild tables, including tables with incoming references.
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+            try:
+                with connection.begin():
+                    connection.exec_driver_sql("BEGIN IMMEDIATE")
+                    context.configure(
+                        connection=connection, target_metadata=metadata, render_as_batch=True
+                    )
+                    context.run_migrations()
+                    if connection.exec_driver_sql("PRAGMA foreign_key_check").first():
+                        raise RuntimeError("Migration would leave an invalid foreign key")
+            finally:
+                connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+        else:
+            context.configure(connection=connection, target_metadata=metadata)
+            with context.begin_transaction():
+                context.run_migrations()

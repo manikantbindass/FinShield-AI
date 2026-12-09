@@ -18,6 +18,20 @@ SCENARIOS = (
     "unusual geographic activity",
     "credential compromise",
 )
+MERCHANTS = (
+    "Demo Grocer",
+    "Demo Transit Passes",
+    "Demo Mobile and Broadband",
+    "Demo Pharmacy",
+    "Demo Auto Service",
+    "Demo Stationery Supply",
+    "Demo Fuel Services",
+    "Demo Home Utilities",
+    "Demo Food Market",
+    "Demo Business Software",
+    "Demo Medical Supplies",
+    "Demo Hardware Outlet",
+)
 
 
 def identity(seed: int, name: str, index: int = 0):
@@ -73,8 +87,8 @@ def records(
                 address=str(IPv6Address(0x20010DB8000000000000000000000000 + i)),
             ),
         )
-    for i in range(12):
-        yield "merchants", dict(id=ix("merchant", i), org_id=org_id, name=f"Synthetic merchant {i}")
+    for i, name in enumerate(MERCHANTS):
+        yield "merchants", dict(id=ix("merchant", i), org_id=org_id, name=name)
 
     ordered_positions = sorted(rng.sample(range(transactions), round(transactions * fraud_rate)))
     scenario_by_index = {position: i for i, position in enumerate(ordered_positions)}
@@ -150,6 +164,12 @@ def records(
                 login_anomaly=rng.uniform(0.53, 0.83),
                 device_age_days=rng.randint(0, 4),
             )
+        merchant = None
+        if index % 8 == 0 and not scenario:
+            merchant = (index // 8) % len(MERCHANTS)
+            if merchant % customers == actor:
+                merchant = (merchant + 1) % len(MERCHANTS)
+            recipient = merchant % customers
         yield (
             "transactions",
             dict(
@@ -159,7 +179,7 @@ def records(
                 beneficiary_id=ix("beneficiary", recipient),
                 device_id=ix("device", device),
                 ip_id=ix("ip", ip),
-                merchant_id=ix("merchant", index % 12) if index % 8 == 0 else None,
+                merchant_id=ix("merchant", merchant) if merchant is not None else None,
                 amount_minor=max(1, round(rng.uniform(2500, 1500000) * feature["amount_ratio"])),
                 currency="INR",
                 occurred_at=occurred,
