@@ -22,7 +22,7 @@ dependencies = [
   "psycopg[binary]>=3.2,<4",
   "pydantic-settings>=2.11,<3",
   "pypdf>=6.4,<8",
-  "redis>=6,<8",
+  "redis>=6,<9",
   "sqlalchemy>=2.0.44,<3",
   "uvicorn>=0.38,<1",
 ]

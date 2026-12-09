@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Activity, ArrowDownRight, ArrowRight, ArrowUpRight, BellRing, CalendarDays, ClipboardCheck,
-  Fingerprint, GitFork, ListFilter, ScanSearch, Shield, ShieldCheck,
+  Fingerprint, GitFork, ScanSearch, Shield, ShieldCheck,
 } from "lucide-react";
 import {
   Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -14,7 +14,8 @@ import { api, type Profile } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 
 type Domain = "overall" | "fraud" | "cyber" | "compliance";
-type Point = { date: string; overall: number | null; fraud: number | null; cyber: number | null };
+type Series = Exclude<Domain, "compliance">;
+type Point = { date: string } & Record<Series, number | null>;
 type DashboardData = {
   scores: Record<Domain, number | null>;
   counts: { suspicious_transactions: number; active_investigations: number; critical_alerts: number };
@@ -25,11 +26,27 @@ type DashboardData = {
 };
 
 const scoreCards = [
-  { domain: "overall", name: "Overall Risk Score", caption: "Composite across scored domains", icon: Activity, color: "blue" },
+  { domain: "overall", name: "Overall Risk Score", caption: "Across scored domains", icon: Activity, color: "navy" },
   { domain: "fraud", name: "Fraud Risk", caption: "Mean transaction risk", icon: Fingerprint, color: "gold" },
-  { domain: "cyber", name: "Cyber Risk", caption: "Mean security event risk", icon: ShieldCheck, color: "violet" },
-  { domain: "compliance", name: "Compliance Risk", caption: "Latest control assessments", icon: ClipboardCheck, color: "green" },
+  { domain: "cyber", name: "Cyber Risk", caption: "Mean security event risk", icon: ShieldCheck, color: "blue" },
+  { domain: "compliance", name: "Compliance Risk", caption: "Latest control assessments", icon: ClipboardCheck, color: "slate" },
 ] as const;
+
+const stats = [
+  { icon: Fingerprint, key: "suspicious_transactions", label: "Suspicious Transactions", color: "gold", href: "/fraud", permission: "fraud:read" },
+  { icon: ScanSearch, key: "active_investigations", label: "Active Investigations", color: "blue", href: "/investigations", permission: "investigation:read" },
+  { icon: BellRing, key: "critical_alerts", label: "Critical Alerts", color: "red", href: "/alerts", permission: "alerts:read" },
+] as const;
+
+const series = {
+  overall: { title: "Risk Trend", label: "Overall risk", color: "#3e6393" },
+  fraud: { title: "Fraud Trend", label: "Fraud risk", color: "#9b6b27" },
+  cyber: { title: "Cyber Trend", label: "Cyber risk", color: "#427481" },
+};
+
+const number = new Intl.NumberFormat("en-IN");
+const shortDate = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+const fullDate = new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 export function Empty({ children }: { children: React.ReactNode }) {
   return <div className="empty">{children}</div>;
@@ -39,97 +56,171 @@ export function Badge({ value }: { value: string }) {
   return <span className={"pill " + value.toLowerCase()}>{value.replaceAll("_", " ")}</span>;
 }
 
-function dateLabel(value: string, style: "short" | "full" = "short") {
-  return new Intl.DateTimeFormat("en-IN", {
-    day: "numeric", month: "short", ...(style === "full" ? { year: "numeric" } : {}), timeZone: "UTC",
-  }).format(new Date(value));
+function ScoreCards({ scores }: { scores: DashboardData["scores"] }) {
+  return <div className="score-grid">
+    {scoreCards.map(({ domain, name, caption, icon: Icon, color }) => {
+      const score = scores[domain];
+      return <section key={domain} aria-labelledby={"score-" + domain} className={"panel score-card tone-" + color}>
+        <div className="score-head">
+          <h2 id={"score-" + domain}>{name}</h2>
+          <span className="metric-icon"><Icon size={17} aria-hidden="true" /></span>
+        </div>
+        <div className="score-number">{score ?? "—"}{score !== null && <span>/ 100</span>}</div>
+        <div className="score-bar" aria-hidden="true"><div style={{ width: (score ?? 0) + "%" }} /></div>
+        <p>{caption}</p>
+      </section>;
+    })}
+  </div>;
 }
 
-function RiskTrend({ data }: { data: Point[] }) {
+function Triage({ counts, permissions }: { counts: DashboardData["counts"]; permissions: string[] }) {
+  return <section className="panel triage" aria-label="Triage counts">
+    {stats.map(({ icon: Icon, key, label, href, permission, color }) => {
+      const content = <>
+        <span className="metric-icon"><Icon size={17} aria-hidden="true" /></span>
+        <span className="triage-copy"><span>{label}</span><strong>{number.format(counts[key])}</strong></span>
+      </>;
+      const className = "triage-item tone-" + color;
+      return permissions.includes(permission)
+        ? <Link className={className} href={href} key={key}>
+          {content}<ArrowUpRight size={16} className="triage-arrow" aria-hidden="true" />
+        </Link>
+        : <div className={className} key={key}>{content}</div>;
+    })}
+  </section>;
+}
+
+function TrendChart({ domain, points, period, onPeriodChange }: {
+  domain: Series;
+  points: Point[];
+  period: number;
+  onPeriodChange?: (period: number) => void;
+}) {
+  const compact = domain !== "overall";
+  const gradient = useId();
+  const heading = useId();
+  const { title, label, color } = series[domain];
+  return <section className={compact ? "panel trend-card trend-compact" : "panel trend-card trend-main"} aria-labelledby={heading}>
+    <div className="panel-head">
+      <div>
+        <h2 id={heading}>{title}</h2>
+        {!compact && <p>Daily portfolio risk on a 0–100 scale</p>}
+      </div>
+      {onPeriodChange && <label className="period-select">
+        <CalendarDays size={15} aria-hidden="true" />
+        <select aria-label="Trend period" value={period} onChange={(event) => onPeriodChange(Number(event.target.value))}>
+          <option value={7}>Last 7 days</option>
+          <option value={14}>Last 14 days</option>
+        </select>
+      </label>}
+    </div>
+    {points.some((point) => point[domain] !== null) ? <div className="trend-plot">
+      <ResponsiveContainer width="100%" height="100%" minWidth={0}
+        initialDimension={{ width: compact ? 320 : 560, height: compact ? 96 : 250 }}>
+        <AreaChart data={points} accessibilityLayer title={title} desc={`Daily ${label.toLowerCase()} scores from 0 to 100`}
+          margin={{ top: 4, right: 14, left: 0, bottom: 0 }}>
+          <defs>
+            <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor={color} stopOpacity={compact ? 0.13 : 0.23} />
+              <stop offset="100%" stopColor={color} stopOpacity={0.015} />
+            </linearGradient>
+          </defs>
+          <CartesianGrid strokeDasharray="3 4" vertical={false} stroke="#e2e6e9" />
+          <XAxis dataKey="date" tickFormatter={(value) => shortDate.format(new Date(value))}
+            interval="preserveStartEnd" minTickGap={compact ? 48 : 28} tickMargin={7}
+            height={25} tick={{ fill: "#596678", fontSize: 10 }} axisLine={false} tickLine={false} />
+          <YAxis width={34} domain={[0, 100]} ticks={compact ? [0, 50, 100] : [0, 25, 50, 75, 100]}
+            tick={{ fill: "#596678", fontSize: 10 }} axisLine={false} tickLine={false} />
+          <Tooltip labelFormatter={(value) => fullDate.format(new Date(String(value)))}
+            contentStyle={{ border: "1px solid #dfe4e8", borderRadius: 8, fontSize: 12 }} />
+          <Area type="linear" dataKey={domain} name={label} stroke={color} fill={`url(#${gradient})`}
+            strokeWidth={compact ? 2 : 2.5} activeDot={{ r: 4 }} isAnimationActive={false} />
+        </AreaChart>
+      </ResponsiveContainer>
+    </div> : <Empty>No scores in this period.</Empty>}
+    {!compact && <div className="trend-legend"><span style={{ background: color }} />{label}</div>}
+  </section>;
+}
+
+function Trends({ data }: { data: Point[] }) {
   const [period, setPeriod] = useState(14);
-  const [series, setSeries] = useState<"overall" | "fraud" | "cyber">("overall");
-  const periods = { overall: "Overall", fraud: "Fraud", cyber: "Cyber" };
-  const subset = data.slice(-period);
-  return <section className="panel trend">
-    <div className="panel-head"><div><h2>Risk Trend</h2><p>Daily average risk scores</p></div>
-      <label className="small-select"><ListFilter size={15} /><select aria-label="Trend period" value={period}
-        onChange={(event) => setPeriod(Number(event.target.value))}><option value={7}>Last 7 days</option><option value={14}>Last 14 days</option></select></label></div>
-    <div className="chart-tabs" aria-label="Risk series">{Object.entries(periods).map(([key, label]) =>
-      <button type="button" key={key} aria-pressed={series === key} onClick={() => setSeries(key as keyof typeof periods)}
-        className={series === key ? "chart-tab current" : "chart-tab"}>{label}</button>)}</div>
-    {subset.some((point) => point[series] !== null) ?
-      <div className="chart" aria-label={periods[series] + " risk score history"}>
-        <ResponsiveContainer width="100%" height={252} initialDimension={{ width: 520, height: 252 }}>
-          <AreaChart data={subset} margin={{ top: 14, right: 16, left: -20, bottom: 6 }}>
-            <defs><linearGradient id="risk-fill" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="#4973d7" stopOpacity={0.25} /><stop offset="100%" stopColor="#4973d7" stopOpacity={0.015} />
-            </linearGradient></defs>
-            <CartesianGrid strokeDasharray="4 5" vertical={false} stroke="#e2e7ef" />
-            <XAxis dataKey="date" tickFormatter={(value) => dateLabel(String(value))} minTickGap={20} tick={{ fill: "#62738a", fontSize: 11 }}
-              axisLine={false} tickLine={false} />
-            <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tick={{ fill: "#62738a", fontSize: 11 }}
-              axisLine={false} tickLine={false} />
-            <Tooltip labelFormatter={(label) => dateLabel(String(label), "full")} formatter={(score) => [score, periods[series]]}
-              contentStyle={{ border: "1px solid #e1e8f0", borderRadius: 10 }} />
-            <Area type="monotone" dataKey={series} name={periods[series]} stroke="#3863cb" fill="url(#risk-fill)"
-              strokeWidth={2.5} activeDot={{ r: 5 }} isAnimationActive={false} />
-          </AreaChart>
-        </ResponsiveContainer>
-      </div> : <Empty>No scores in this period.</Empty>}
-    <p className="chart-caption"><span className="chart-dot" />{periods[series]} risk · 0–100 scale</p>
+  const points = data.slice(-period);
+  return <div className="dashboard-trends">
+    <TrendChart domain="overall" points={points} period={period} onPeriodChange={setPeriod} />
+    <div className="trend-side">
+      <TrendChart domain="fraud" points={points} period={period} />
+      <TrendChart domain="cyber" points={points} period={period} />
+    </div>
+  </div>;
+}
+
+function TopNetworks({ rows, canExplore }: { rows: DashboardData["networks"]; canExplore: boolean }) {
+  return <section className="panel dashboard-table" aria-labelledby="top-networks">
+    <div className="panel-head">
+      <div><h2 id="top-networks">Top Risk Networks</h2><p>Ranked by incoming counterparties</p></div>
+      {canExplore && <Button variant="outline" asChild><Link href="/networks" aria-label="Explore networks">
+        Explore<ArrowUpRight size={15} aria-hidden="true" />
+      </Link></Button>}
+    </div>
+    {rows.length ? <table className="network-table">
+      <thead><tr><th scope="col">Account</th><th scope="col">Counterparties</th><th scope="col">Transfers</th></tr></thead>
+      <tbody>{rows.map((row) => <tr key={row.label}>
+        <th scope="row"><span className="network-icon"><GitFork size={14} aria-hidden="true" /></span>{row.label}</th>
+        <td>{number.format(row.counterparties)}</td>
+        <td><span className="transfer-count"><ArrowDownRight size={13} aria-hidden="true" />{number.format(row.transfers)}</span></td>
+      </tr>)}</tbody>
+    </table> : <Empty>No recent transfer networks.</Empty>}
+  </section>;
+}
+
+function RecentIncidents({ rows, canReview }: { rows: DashboardData["recent"]; canReview: boolean }) {
+  return <section className="panel dashboard-table" aria-labelledby="recent-incidents">
+    <div className="panel-head">
+      <div><h2 id="recent-incidents">Recent Incidents</h2><p>Latest events flagged by the risk engines</p></div>
+      {canReview && <Button variant="outline" asChild><Link href="/investigations">
+        Investigations<ArrowRight size={15} aria-hidden="true" />
+      </Link></Button>}
+    </div>
+    {rows.length ? <div className="table-scroll incidents-scroll" role="region" aria-label="Incident details" tabIndex={0}>
+      <table>
+        <thead><tr><th scope="col">Incident</th><th scope="col">Severity</th><th scope="col">Status</th><th scope="col">Detected</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.id}>
+          <th scope="row"><div className="incident-name"><span className="cell-icon"><Shield size={14} aria-hidden="true" /></span>
+            <span>{row.title}<small className="capitalize">{row.domain}</small></span>
+          </div></th>
+          <td><Badge value={row.severity} /></td>
+          <td><Badge value={row.state} /></td>
+          <td><time dateTime={row.created_at}>{shortDate.format(new Date(row.created_at))}</time></td>
+        </tr>)}</tbody>
+      </table>
+    </div> : <Empty>No incidents have been detected.</Empty>}
   </section>;
 }
 
 export function Dashboard({ profile }: { profile: Profile }) {
   const { data, error, isPending, refetch } = useQuery({ queryKey: ["dashboard", profile.org_id], queryFn: () => api<DashboardData>("/dashboard") });
-  if (isPending) return <Empty>Loading risk overview…</Empty>;
-  if (error || !data) return <Empty><p role="alert">{error?.message || "Risk overview is unavailable"}</p>
-    <Button onClick={() => refetch()}>Retry</Button></Empty>;
-  const stats = [
-    { icon: Fingerprint, key: "suspicious_transactions", label: "Suspicious Transactions", color: "gold", href: "/fraud", permission: "fraud:read" },
-    { icon: ScanSearch, key: "active_investigations", label: "Active Investigations", color: "blue", href: "/investigations", permission: "investigation:read" },
-    { icon: BellRing, key: "critical_alerts", label: "Critical Alerts", color: "red", href: "/alerts", permission: "alerts:read" },
-  ] as const;
-  return <>
-    <div className="page-heading">
-      <div><p className="eyebrow"><span className="status-dot" /> Risk monitoring</p><h1>Risk Overview</h1>
-        <p>Monitor fraud, cyber risk, and compliance across your workspace.</p></div>
-      <div className="as-of"><CalendarDays size={16} /><span>{dateLabel(data.as_of, "full")}</span></div>
-    </div>
-    <div className="score-grid">
-      {scoreCards.map(({ domain, name, caption, icon: Icon, color }) => {
-        const score = data.scores[domain];
-        return <section key={domain} className={domain === "overall" ? "panel score-card primary-score" : "panel score-card"}>
-          <div className="score-head"><span>{name}</span><div className={"metric-icon " + color}><Icon size={17} /></div></div>
-          <div className="score-number">{score ?? "—"}<span>/ 100</span></div>
-          <div className="score-bar" aria-hidden="true"><div className={color} style={{ width: (score ?? 0) + "%" }} /></div>
-          <p>{caption}</p>
-        </section>;
-      })}
-    </div>
-    <div className="stats-grid">
-      {stats.map(({ icon: Icon, key, label, href, permission, color }) => <div className="panel stat-card" key={key}>
-        <div className={"metric-icon " + color}><Icon size={18} /></div><div className="stat-copy"><span>{label}</span>
-          <strong>{data.counts[key].toLocaleString("en-IN")}</strong></div>
-        {profile.permissions.includes(permission) && <Link href={href} title={label} aria-label={label} className="metric-link"><ArrowUpRight size={17} /></Link>}
-      </div>)}
-    </div>
-    <div className="dashboard-columns">
-      <RiskTrend data={data.trend} />
-      <section className="panel top-networks"><div className="panel-head"><div><h2>Top Risk Networks</h2><p>Accounts ranked by incoming counterparties</p></div><div className="metric-icon blue"><GitFork size={17} /></div></div>
-        {data.networks.length ? <ol className="network-list">{data.networks.map((row) => <li key={row.label}>
-          <span className="network-icon"><GitFork size={15} /></span><div><strong>{row.label}</strong>
-            <small>{row.counterparties} counterparties</small></div><span className="transfers"><ArrowDownRight size={14} /> {row.transfers}</span>
-        </li>)}</ol> : <Empty>No recent transfer networks.</Empty>}
-        {profile.permissions.includes("graph:read") && <Link className="text-link" href="/networks">Explore networks <ArrowRight size={14} /></Link>}
-      </section>
-    </div>
-    <section className="panel"><div className="panel-head"><div><h2>Recent Incidents</h2><p>Latest events flagged by the risk engines</p></div>
-      {profile.permissions.includes("investigation:read") && <Button variant="outline" asChild><Link href="/investigations">View investigations <ArrowRight size={15} /></Link></Button>}</div>
-      {data.recent.length ? <div className="table-scroll"><table><thead><tr><th>Incident</th><th>Domain</th><th>Severity</th><th>Status</th><th>Detected</th></tr></thead>
-        <tbody>{data.recent.map((row) => <tr key={row.id}><td><span className="cell-icon"><Shield size={15} /></span>{row.title}</td>
-          <td className="capitalize">{row.domain}</td><td><Badge value={row.severity} /></td><td><Badge value={row.state} /></td>
-          <td>{dateLabel(row.created_at, "full")}</td></tr>)}</tbody></table></div> : <Empty>No incidents have been detected.</Empty>}
-    </section>
-  </>;
+
+  return <div className="dashboard">
+    <header className="dashboard-hero">
+      <div className="hero-content">
+        <h1>Risk Overview</h1>
+        <p>Portfolio risk across fraud, cybersecurity, and compliance</p>
+        {data && <div className="as-of"><CalendarDays size={15} aria-hidden="true" />
+          <span>As of <time dateTime={data.as_of}>{fullDate.format(new Date(data.as_of))}</time></span>
+        </div>}
+      </div>
+    </header>
+    {isPending ? <div className="panel" role="status"><Empty>Loading dashboard data…</Empty></div>
+      : error || !data ? <div className="panel"><Empty><p role="alert">{error?.message || "Risk overview is unavailable"}</p>
+        <Button onClick={() => refetch()}>Retry</Button></Empty></div>
+        : <>
+          <ScoreCards scores={data.scores} />
+          <Triage counts={data.counts} permissions={profile.permissions} />
+          <Trends data={data.trend} />
+          <div className="dashboard-records">
+            <RecentIncidents rows={data.recent} canReview={profile.permissions.includes("investigation:read")} />
+            <TopNetworks rows={data.networks} canExplore={profile.permissions.includes("graph:read")} />
+          </div>
+        </>}
+  </div>;
 }

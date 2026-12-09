@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
-import { ArrowRight, ChevronsUpDown, CircleHelp, LogOut, Menu, Shield, X } from "lucide-react";
+import { ArrowRight, ChevronsUpDown, LogOut, Menu, Shield, X } from "lucide-react";
 import { z } from "zod";
 import { ApiError, api, type Profile } from "@/lib/api";
 import { navigation } from "@/lib/navigation";
@@ -23,6 +23,30 @@ export function Workspace({ slug }: { slug: string }) {
 function Brand() {
   return <div className="brand"><div className="brand-mark"><Shield size={21} strokeWidth={1.8} /></div>
     <div><strong>FinShield <span>AI</span></strong><small>Risk Intelligence</small></div></div>;
+}
+
+function WorkspaceNavigation({ slug, permissions, onClose }: {
+  slug: string;
+  permissions: string[];
+  onClose?: () => void;
+}) {
+  return <>
+    <div className="side-brand">
+      <Brand />
+      {onClose && <button type="button" className="icon-button" onClick={onClose} aria-label="Close menu"><X size={20} /></button>}
+    </div>
+    <nav className="sidebar-nav" aria-label="Workspace">
+      {navigation.map((group) => {
+        const items = group.items.filter((item) => permissions.includes(item.permission));
+        return items.length > 0 && <div className="nav-group" key={group.label}>
+          <p>{group.label}</p>
+          {items.map(({ slug: link, title, icon: Icon }) => <Link key={link} onClick={onClose}
+            className={slug === link ? "nav-link selected" : "nav-link"} aria-current={slug === link ? "page" : undefined}
+            href={"/" + link}><Icon size={17} strokeWidth={1.7} aria-hidden="true" />{title}</Link>)}
+        </div>;
+      })}
+    </nav>
+  </>;
 }
 
 const loginSchema = z.object({ email: z.email(), password: z.string().min(1).max(256) });
@@ -54,7 +78,16 @@ function SignIn() {
 
 function Shell({ slug }: { slug: string }) {
   const client = useQueryClient();
-  const [menu, setMenu] = useState(false);
+  const drawer = useRef<HTMLDialogElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => {
+    const desktop = window.matchMedia("(min-width: 901px)");
+    const closeOnDesktop = () => {
+      if (desktop.matches && drawer.current?.open) drawer.current.close();
+    };
+    desktop.addEventListener("change", closeOnDesktop);
+    return () => desktop.removeEventListener("change", closeOnDesktop);
+  }, []);
   const current = useQuery({ queryKey: ["me"], queryFn: () => api<Profile>("/auth/me") });
   const logout = useMutation({
     mutationFn: () => api("/auth/logout", { method: "POST", profile: current.data }),
@@ -72,32 +105,27 @@ function Shell({ slug }: { slug: string }) {
   const initials = identity.split(/[._-]+/).map((part) => part[0] || "").join("").slice(0, 2).toUpperCase();
   return <div className="shell">
     <a href="#main" className="skip">Skip to content</a>
-    {menu && <button className="menu-cover" aria-label="Close menu" onClick={() => setMenu(false)} />}
-    <aside className={menu ? "sidebar sidebar-open" : "sidebar"}>
-      <div className="side-brand"><Brand /><button className="icon-button mobile-only" onClick={() => setMenu(false)} aria-label="Close menu"><X size={20} /></button></div>
-      <nav aria-label="Workspace">
-        {navigation.map((group) => {
-          const items = group.items.filter((item) => profile.permissions.includes(item.permission));
-          return items.length > 0 && <div className="nav-group" key={group.label}>
-            <p>{group.label}</p>
-            {items.map(({ slug: link, title, icon: Icon }) => <Link key={link} onClick={() => setMenu(false)}
-              className={slug === link ? "nav-link selected" : "nav-link"} aria-current={slug === link ? "page" : undefined}
-              href={"/" + link}><Icon size={17} strokeWidth={1.7} />{title}</Link>)}
-          </div>;
-        })}
-      </nav>
-      <div className="sidebar-footer"><CircleHelp size={16} /><span>Independent open-source project</span></div>
-    </aside>
+    <aside className="sidebar"><WorkspaceNavigation slug={slug} permissions={profile.permissions} /></aside>
+    <dialog ref={drawer} id="workspace-navigation" className="navigation-drawer" aria-label="Workspace navigation"
+      onClose={() => setMenuOpen(false)} onClick={(event) => {
+        if (event.target === event.currentTarget) event.currentTarget.close();
+      }}>
+      <WorkspaceNavigation slug={slug} permissions={profile.permissions} onClose={() => drawer.current?.close()} />
+    </dialog>
     <div className="workspace">
       <header className="topbar">
-        <div className="crumb"><button className="icon-button mobile-only" aria-label="Open menu" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={21} /></button>
+        <div className="crumb"><button type="button" className="icon-button mobile-only" aria-label="Open menu"
+          aria-haspopup="dialog" aria-controls="workspace-navigation" aria-expanded={menuOpen} onClick={() => {
+            drawer.current?.showModal();
+            setMenuOpen(true);
+          }}><Menu size={21} /></button>
           <span>Workspace</span><span className="slash">/</span><strong>{active.title}</strong></div>
         <details className="profile"><summary aria-label="Account menu"><span className="avatar">{initials}</span>
           <span className="profile-name"><strong>{identity.replace(/[._-]/g, " ")}</strong><small>{profile.role.replaceAll("_", " ").toLowerCase()}</small></span><ChevronsUpDown size={14} /></summary>
           <div className="profile-menu"><p>{profile.email}</p><Button variant="outline" onClick={() => logout.mutate()} disabled={logout.isPending}><LogOut size={16} /> Sign out</Button>
             {logout.error && <p role="alert">{logout.error.message}</p>}</div></details>
       </header>
-      <main id="main" className="main">
+      <main id="main" className="main" tabIndex={-1}>
         {!allowed ? <div className="panel empty"><h1>Access restricted</h1><p>Your role cannot open this page.</p><Link href="/">Return to dashboard</Link></div>
           : slug ? <Section slug={slug} title={active.title} profile={profile} /> : <Dashboard profile={profile} />}
         <footer className="main-footer">FinShield AI · Independent open-source reference implementation. No RBI, Government of India, or financial institution affiliation.</footer>

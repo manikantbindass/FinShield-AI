@@ -40,6 +40,8 @@ npm --prefix apps/web run typecheck
 npm --prefix apps/web run build
 ```
 
+The web type-check command generates Next.js route types and checks them with the native TypeScript 7 compiler. Next.js and the ESLint TypeScript parser also use the TypeScript 6 JavaScript compiler API during builds and linting.
+
 With a seeded web server running, export the local demo password and run `npx playwright test` from `apps/web`. Install Chromium once with `npx playwright install chromium`, or set `PLAYWRIGHT_CHANNEL=chrome` to use installed Chrome. Screenshot capture also requires `FINSHIELD_SCREENSHOT_DIR` to point to `docs/assets`. The browser suite uses a fresh browser context for each test.
 
 Use `pre-commit install` after installing Python and frontend development dependencies. Regenerate Python package pins with a fresh Python 3.12 environment after changing dependency ranges, retain the API/ML runtime dependency closure, and verify an image build on Linux. Run `npm install` inside `apps/web` to update the npm lockfile.
