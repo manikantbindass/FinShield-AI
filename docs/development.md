@@ -46,7 +46,7 @@ Use `pre-commit install` after installing Python and frontend development depend
 ## Synthetic data
 
 ```bash
-python -m scripts.generate_data --customers 10000 --transactions 100000 --fraud-rate 0.02 --seed 417
+python scripts/generate_data.py --customers 10000 --transactions 100000 --fraud-rate 0.02 --seed 417
 python -m ml.pipelines.train --observations 6500
 ```
 
