@@ -145,6 +145,7 @@ textarea { min-height: 64px; resize: vertical; }
 .investigation-draft > label { display: grid; gap: 4px; flex: 1 1 235px; min-width: 0; max-width: 390px; font-size: 0.83rem; font-weight: 600; color: #354b64; }
 .investigation-draft input:not([type="checkbox"]) { min-width: 0; padding: 8px; border: 1px solid #c5d0dd; border-radius: 7px; color: #203650; background: #fff; }
 .investigation-draft > .investigation-checkbox { display: flex; flex: 0 1 auto; align-items: center; gap: 7px; padding-bottom: 9px; }
+.investigation-checkbox input, .investigation-review input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 16px; margin: 0; accent-color: #254f80; }
 .investigation-queue { max-height: 315px; overflow: auto; }
 .investigation-report { margin: 0 16px 18px; border: 1px solid #dce4ee; border-radius: 11px; background: #fff; color: #243b56; overflow: hidden; }
 .investigation-status { display: flex; align-items: center; gap: 10px; padding: 11px 15px; background: #eef3f9; font-size: 0.8rem; }

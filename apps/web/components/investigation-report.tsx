@@ -64,7 +64,7 @@ export function InvestigationReportView({ entry, canReview, busy, onReview }: {
     <div className="investigation-status"><Badge value={entry.review_state} />
       {report.narrative?.source === "provider-prioritized" && <span>Model-prioritized findings</span>}</div>
     <Section title="Executive Summary"><p>{report.executive_summary}</p>
-      {references((report.narrative?.finding_indices ?? []).flatMap((index) => report.findings?.[index]?.evidence_refs ?? []))}
+      {references((report.narrative?.finding_indices ?? []).flatMap((index) => report.findings?.[index]?.evidence_refs.slice(0, 2) ?? []))}
     </Section>
     <Section title="Incident Timeline"><ol className="investigation-timeline">
       {report.incident_timeline.map((item) => <li key={`${item.kind}/${item.id}`}>
