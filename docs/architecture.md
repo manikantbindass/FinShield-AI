@@ -52,7 +52,7 @@ erDiagram
 
 - **Risk scores** use bounded rules in the default workspace. Fraud and cyber overview cards show 14-day means. Compliance averages the latest assessment per mapping. The overall card averages available domains equally. The daily chart uses fraud and cyber observations and displays absent days as gaps.
 - **Network analytics** use a tenant-scoped Neo4j transfer projection for account metrics, fraud signals, and the React Flow explorer. Evidence includes ordered transfer references and shared device or IP entities. [Graph fraud intelligence](graph-fraud.md)
-- **Investigations** assemble evidence from the incident, risk factors, related transfers and linked entities. Review is a human workflow transition and records the reviewer. The application has no interface for account restriction or payment execution.
+- **Investigations** assemble a source-linked timeline, risk scores, account relationships and findings. A different authorized reviewer approves the report and explicitly selects high-impact proposals for manual follow-up. [Investigation assistant](investigation-assistant.md)
 - **Privacy** list and report routes use tenant-scoped UUIDs, account labels, aggregate scores, and necessary operational fields. Reports omit customer names and raw IP addresses. The MVP assumes a synthetic population and application-level isolation. Deployment controls must include workload and datastore access policies.
 
 The service packages under `services/` run in the API process. The documented Compose topology starts separate containers for stateful dependencies so their operational behavior can be exercised.

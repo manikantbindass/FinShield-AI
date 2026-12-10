@@ -1,6 +1,7 @@
 from functools import lru_cache
 
 from neo4j import GraphDatabase
+from neo4j.exceptions import DriverError, Neo4jError
 from sqlalchemy import or_, select
 
 from apps.api import schema_v1 as s
@@ -77,9 +78,11 @@ def transaction_rows(
     account_ids=None,
     *,
     since=None,
+    until=None,
     without=None,
     device_id=None,
     ip_id=None,
+    transfer_id=None,
     limit=LIMIT + 1,
 ):
     source, target = s.accounts.alias("source"), s.accounts.alias("target")
@@ -117,12 +120,16 @@ def transaction_rows(
         query = query.where(or_(source.c.id.in_(account_ids), target.c.id.in_(account_ids)))
     if since is not None:
         query = query.where(t.c.occurred_at >= since)
+    if until is not None:
+        query = query.where(t.c.occurred_at <= until)
     if without is not None:
         query = query.where(source.c.id != without, target.c.id != without)
     if device_id is not None:
         query = query.where(t.c.device_id == device_id)
     if ip_id is not None:
         query = query.where(t.c.ip_id == ip_id)
+    if transfer_id is not None:
+        query = query.where(t.c.id == transfer_id)
     return [
         {
             key: aware(value) if key == "occurred_at" else str(value) if value is not None else None
@@ -149,6 +156,30 @@ def topology(rows, org_id):
 
     with graph.session() as session:
         return session.execute_write(project), "neo4j"
+
+
+def investigation_topology(rows, org_id):
+    config = settings()
+    if not rows or not config.neo4j_uri:
+        return rows, "relational-projection", 0
+    original = {row["tx"]: row for row in rows}
+    try:
+        with driver(
+            config.neo4j_uri, config.neo4j_user, config.neo4j_password
+        ).session() as session:
+            records = session.execute_read(
+                lambda tx: tx.run(READ, org=str(org_id), ids=list(original)).data()
+            )
+    except (DriverError, Neo4jError):
+        return rows, "neo4j-unavailable", 0
+    verified = {}
+    for record in records:
+        source_row = original.get(record["tx"])
+        if source_row and all(source_row[key] == value for key, value in record.items()):
+            verified[record["tx"]] = {**source_row, **record}
+    if len(verified) == len(rows) == len(records):
+        return list(verified.values()), "neo4j", len(verified)
+    return rows, "neo4j-incomplete", len(verified)
 
 
 def network(db, org_id, *, since=None):

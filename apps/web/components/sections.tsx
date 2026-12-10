@@ -7,6 +7,7 @@ import { z } from "zod";
 import { api, type Profile } from "@/lib/api";
 import { Badge, Empty } from "@/components/dashboard";
 import { EntityDiagram, NetworkDiagram, PatternList, type AccountGraph, type Network, type NetworkSignal } from "@/components/network";
+import { InvestigationReportView, type InvestigationReport } from "@/components/investigation-report";
 import { Button } from "@/components/ui/button";
 
 type Row = Record<string, unknown> & { id: string };
@@ -126,33 +127,50 @@ function ScoreExplorer({ profile, fraud }: { profile: Profile; fraud: boolean })
 }
 
 function Investigation({ profile }: { profile: Profile }) {
-  const write = useWrite(profile);
+  const draft = useWrite(profile);
+  const review = useWrite(profile);
   const [opened, setOpened] = useState<string>();
-  const draft = (write.data as { id?: string } | undefined)?.id;
+  const [incidentId, setIncidentId] = useState("");
+  const [useProvider, setUseProvider] = useState(false);
+  const [inputError, setInputError] = useState("");
+  const canDraft = profile.permissions.includes("investigation:write");
+  const draftIncident = (candidate: string) => {
+    const identifier = z.uuid().safeParse(candidate.trim());
+    if (!identifier.success) { setInputError("Enter a valid incident UUID."); return; }
+    setInputError("");
+    setIncidentId(identifier.data);
+    review.reset();
+    draft.mutate({ path: `/incidents/${identifier.data}/investigation`, body: { use_provider: useProvider } }, {
+      onSuccess: (data) => setOpened((data as { id: string }).id),
+    });
+  };
   return <>
-    <Panel title="Incident queue"><Read<Row[]> path="/incidents" profile={profile}>{(rows) =>
+    <Panel title="Investigation assistant" description="Follow incident evidence and route recommendations to a human reviewer.">
+      {canDraft && <form className="investigation-draft" onSubmit={(event) => { event.preventDefault(); draftIncident(incidentId); }}>
+        <label>Incident ID<input value={incidentId} onChange={(event) => setIncidentId(event.target.value)} maxLength={36}
+          autoComplete="off" spellCheck={false} required placeholder="Incident UUID" /></label>
+        <label className="investigation-checkbox"><input type="checkbox" checked={useProvider} onChange={(event) => setUseProvider(event.target.checked)} />Use model prioritization</label>
+        <Button disabled={draft.isPending}>{draft.isPending ? "Drafting…" : "Generate report"}</Button>
+      </form>}
+      {inputError && <p className="notice error" role="alert">{inputError}</p>}
+      {draft.error && <Message mutation={draft} />}
+      <div className="investigation-queue"><Read<Row[]> path="/incidents" profile={profile}>{(rows) =>
       <Table rows={rows} columns={[idColumn, { key: "title", label: "Incident" }, badgeColumn("severity", "Severity"), badgeColumn("state", "Status")]}
-        action={profile.permissions.includes("investigation:write") ? (row) => row.state !== "CLOSED" &&
-          <Button variant="outline" disabled={write.isPending} onClick={() => { setOpened(undefined); write.mutate({ path: "/incidents/" + row.id + "/investigation" }); }}>Draft report</Button> : undefined} />}</Read>
-      <Message mutation={write} />
+        action={canDraft ? (row) => row.state !== "CLOSED" &&
+          <Button variant="outline" disabled={draft.isPending} onClick={() => draftIncident(row.id)}>Draft report</Button> : undefined} />}</Read></div>
     </Panel>
-    <Panel title="Investigation reports"><Read<Row[]> path="/investigations" profile={profile}>{(rows) => {
-      const report = rows.find((row) => row.id === (opened || draft));
-      return <>
+    <Panel title="Investigation reports">
+      {opened && <Read<InvestigationReport> path={`/investigations/${opened}`} profile={profile}>{(entry) =>
+        <InvestigationReportView key={entry.id} entry={entry} busy={review.isPending}
+          canReview={entry.author_id !== profile.id && profile.permissions.includes("investigation:review")}
+          onReview={(decision, actionIds) => review.mutate({ path: `/investigations/${entry.id}/review`,
+            body: { decision, approved_action_ids: actionIds } })} />}</Read>}
+      <Message mutation={review} />
+      <div className="investigation-queue"><Read<Row[]> path="/investigations" profile={profile}>{(rows) =>
         <Table rows={rows} columns={[idColumn, { key: "incident_id", label: "Incident ID" }, badgeColumn("review_state", "Review"), dated("created_at", "Created (IST)")] }
-          action={(row) => <Button variant="outline" onClick={() => setOpened(row.id)}>Open report</Button>} />
-        {report && <div className="result">
-          {Object.entries(report.report as Record<string, unknown>).map(([key, value]) =>
-            <section className="report-field" key={key}><h3 className="capitalize">{key.replaceAll("_", " ")}</h3>
-              {typeof value === "string" ? <p>{value}</p> : <pre>{JSON.stringify(value, null, 2)}</pre>}</section>)}
-          {report.author_id !== profile.id && report.review_state === "PENDING" && profile.permissions.includes("investigation:review") &&
-            <div className="section-actions">{["APPROVED", "REJECTED"].map((decision) =>
-              <Button variant="outline" key={decision} disabled={write.isPending}
-                onClick={() => write.mutate({ path: "/investigations/" + report.id + "/review", body: { decision } })}>
-                {decision === "APPROVED" ? "Approve report" : "Reject report"}</Button>)}</div>}
-        </div>}
-      </>;
-    }}</Read></Panel>
+          action={(row) => <Button variant="outline" onClick={() => { review.reset(); setOpened(row.id); }}>Open report</Button>} />}
+      </Read></div>
+    </Panel>
   </>;
 }
 

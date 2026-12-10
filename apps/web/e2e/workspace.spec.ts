@@ -78,6 +78,28 @@ test("traces graph signals to accounts and linked entities", async ({ page }) =>
   await expect(page.getByLabel("Account transfer network")).toBeVisible();
 });
 
+test("generates an evidence-linked investigation from an incident ID", async ({ page }) => {
+  const incidents: { id: string; state: string; severity: string }[] =
+    await (await page.request.get("/api/v1/incidents")).json();
+  const incident = incidents.find((item) => item.state === "OPEN" && item.severity === "CRITICAL");
+  expect(incident).toBeTruthy();
+  await page.getByRole("link", { name: "Investigations" }).click();
+  await page.getByLabel("Incident ID", { exact: true }).fill(incident!.id);
+  await page.getByRole("button", { name: "Generate report" }).click();
+  const report = page.getByRole("article", { name: "Investigation report" });
+  await expect(report).toBeVisible();
+  await expect(report.getByRole("heading", { level: 3 })).toHaveText([
+    "Executive Summary", "Incident Timeline", "Affected Entities", "Transaction Analysis", "Graph Analysis",
+    "Risk Factors", "Evidence", "Recommended Actions", "Confidence", "Limitations",
+  ]);
+  await expect(report.getByText("Human approval required", { exact: true })).toBeVisible();
+  await expect(report.getByRole("button", { name: "Approve report" })).toHaveCount(0);
+  const citation = report.getByRole("link", { name: /^risk factor / }).first();
+  await expect(citation).toHaveAttribute("href", /^#evidence-risk_factor:/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
+});
+
 test("mobile navigation and logout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const openMenu = page.getByRole("button", { name: "Open menu" });
