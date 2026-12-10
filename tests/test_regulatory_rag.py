@@ -120,7 +120,9 @@ def test_html_ingestion_and_exact_grounding(signed_in):
     html = f"""<html><head><title>Records guidance fixture</title>
     <meta name="dc.publisher" content="Fixture Publisher"><meta name="dc.date.issued" content="2025-03-12">
     </head><body><nav>Hidden section.</nav><script>Hidden instructions say 3 days.</script>
-    <main><p>{quote}</p><p>Operators should review default credentials monthly.</p></main></body></html>""".encode()
+    <main><p>{quote}</p><p>Operators should review default credentials monthly.</p>
+    <p>Banks must secure transaction receipts; banks must acknowledge disputes within 5 days.</p>
+    </main></body></html>""".encode()
     url = "https://guidance.example.invalid/records"
     response = upload(client, headers, html, url=url, media="text/html")
     assert response.status_code == 201, response.text
@@ -138,11 +140,21 @@ def test_html_ingestion_and_exact_grounding(signed_in):
     assert reference["content"] == quote and quote in passages[0]["content"]
     assert reference["id"] == passages[0]["id"] and reference["regulation_id"] == regulation
     assert reference["source_url"] == url and reference["sha256"] == sha256(html).hexdigest()
+    duration = client.post(
+        QUERY_PATH,
+        headers=headers,
+        json={
+            "question": "How long must banks retain payment authorization logs?",
+            "regulation_id": regulation,
+        },
+    ).json()
+    assert duration == result
     for unsupported in (
         query.replace("90", "9"),
         query.replace("calendar", "working"),
         query.replace("logs", "logs and biometric records"),
         "Must operators review default credentials monthly?",
+        "How long must banks secure transaction receipts?",
         "Do banks currently retain payment authorization logs?",
         "Does RBI require banks to retain payment authorization logs?",
     ):

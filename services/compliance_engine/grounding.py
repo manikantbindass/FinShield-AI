@@ -79,6 +79,7 @@ MANDATE = re.compile(
 CURRENT = re.compile(
     r"\b(?:currently|latest|still in (?:effect|force)|current requirements?|as of today)\b", re.I
 )
+DURATION_QUESTION = re.compile(r"\bhow long\b", re.I)
 TOKEN = re.compile(r"[a-z]+\d*|\d+(?:[.,]\d+)*%?")
 QUANTITY = re.compile(
     r"\b(\d+(?:[.,]\d+)*)\s*((?:(?:working|business|calendar)\s+)?"
@@ -110,7 +111,8 @@ def quantities(text):
 
 
 def supported_excerpt(question, source):
-    question_terms = terms(question)
+    asks_duration = bool(DURATION_QUESTION.search(question))
+    question_terms = terms(DURATION_QUESTION.sub("", question))
     if CURRENT.search(question) or not question_terms:
         return None
     if "rbi" in question_terms:
@@ -128,9 +130,11 @@ def supported_excerpt(question, source):
             continue
         for clause in excerpt.split(";"):
             words = terms(clause)
+            clause_quantities = quantities(clause)
             if (
                 required <= words
-                and numeric_phrases <= quantities(clause)
+                and numeric_phrases <= clause_quantities
+                and (not asks_duration or any(unit != "%" for _, unit in clause_quantities))
                 and (not mandatory or OBLIGATION.search(clause))
             ):
                 return excerpt
