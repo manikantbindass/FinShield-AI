@@ -83,7 +83,7 @@ test("generates an evidence-linked investigation from an incident ID", async ({ 
     await (await page.request.get("/api/v1/incidents")).json();
   const incident = incidents.find((item) => item.state === "OPEN" && item.severity === "CRITICAL");
   expect(incident).toBeTruthy();
-  await page.getByRole("link", { name: "Investigations" }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Investigations", exact: true }).click();
   await page.getByLabel("Incident ID", { exact: true }).fill(incident!.id);
   await page.getByRole("button", { name: "Generate report" }).click();
   const report = page.getByRole("article", { name: "Investigation report" });
