@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, time, timedelta
+from pickle import UnpicklingError
 from typing import Literal
 from uuid import UUID
 
@@ -284,7 +285,7 @@ def explain(db, org_id, domain, identity):
         db,
         select(s.risk_factors.c.label, s.risk_factors.c.contribution)
         .where(s.risk_factors.c.score_id == existing["id"], s.risk_factors.c.org_id == org_id)
-        .order_by(s.risk_factors.c.contribution.desc()),
+        .order_by(s.risk_factors.c.contribution.desc(), s.risk_factors.c.label),
     )
     return {
         f"{'transaction' if domain == 'fraud' else 'event'}_id": identity,
@@ -341,39 +342,64 @@ def record_telemetry(
     return record_input(db, actor, s.cyber_events, body, "signals")
 
 
+def fraud_result(db, org_id, features):
+    path = settings().model_path
+    if not path:
+        return score_fraud(features), None
+    try:
+        digest, _ = artifact_content(path)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(503, "Serving model is unavailable") from exc
+    versions = s.model_versions
+    approved = db.execute(
+        select(versions.c.id, versions.c.version)
+        .where(
+            versions.c.org_id == org_id,
+            versions.c.status == "APPROVED",
+            versions.c.card["sha256"].as_string() == digest,
+        )
+        .order_by(versions.c.id)
+        .with_for_update(read=True)
+    ).all()
+    if not approved:
+        raise HTTPException(409, "Configured serving model hash requires approval")
+    try:
+        artifact = load_model(path, digest)
+    except (
+        OSError,
+        ImportError,
+        EOFError,
+        UnpicklingError,
+        ValueError,
+        AttributeError,
+        TypeError,
+    ) as exc:
+        raise HTTPException(503, "Serving model is unavailable") from exc
+    version = next((row for row in approved if row.version == artifact["version"]), None)
+    if version is None:
+        raise HTTPException(409, "Configured serving model version requires approval")
+    try:
+        return score_fraud(features, artifact), version.id
+    except (ImportError, ValueError, RuntimeError) as exc:
+        raise HTTPException(503, "Serving model could not score the transaction") from exc
+
+
 def score_record(db, actor, domain, identifier):
     table = s.transactions if domain == "fraud" else s.cyber_events
     row = one(db, table, actor.org_id, identifier, lock=True)
     existing = explain(db, actor.org_id, domain, identifier)
     if existing:
         return existing
+    version_id = None
     if domain == "fraud":
-        path = settings().model_path
-        artifact = None
-        if path:
-            try:
-                digest, _ = artifact_content(path)
-            except (OSError, ValueError) as exc:
-                raise HTTPException(503, "Serving model is unavailable") from exc
-            approved_version = db.scalar(
-                select(s.model_versions.c.version)
-                .where(
-                    s.model_versions.c.org_id == actor.org_id,
-                    s.model_versions.c.status == "APPROVED",
-                    s.model_versions.c.card["sha256"].as_string() == digest,
-                )
-                .limit(1)
-                .with_for_update()
-            )
-            if not approved_version:
-                raise HTTPException(409, "Configured serving model hash requires approval")
-            artifact = load_model(path, digest)
-            if artifact["version"] != approved_version:
-                raise HTTPException(409, "Configured serving model version requires approval")
-        result = score_fraud(FraudFeatures.model_validate(row["features"]), artifact)
+        result, version_id = fraud_result(
+            db, actor.org_id, FraudFeatures.model_validate(row["features"])
+        )
     else:
         result = score_event(CyberSignals.model_validate(row["signals"]))
-    score_id = persist_score(db, actor.org_id, domain, identifier, result)
+    score_id = persist_score(
+        db, actor.org_id, domain, identifier, result, model_version_id=version_id
+    )
     audit(db, actor.org_id, actor.id, f"{domain}.score", score_id)
     db.commit()
     return explain(db, actor.org_id, domain, identifier)

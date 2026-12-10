@@ -7,7 +7,10 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
+from services.fraud_engine.explanation import probability_shap
+
 Signal = Annotated[FiniteFloat, Field(ge=0, le=1)]
+SHAP_ARTIFACT_FORMAT = 2
 
 
 class FraudFeatures(BaseModel):
@@ -88,12 +91,21 @@ def load_model(path, digest):
     if actual != digest:
         raise ValueError("Fraud model artifact hash mismatch")
     artifact = joblib.load(BytesIO(data))
-    if tuple(artifact["features"]) != FEATURES:
+    if not isinstance(artifact, dict) or tuple(artifact.get("features", ())) != FEATURES:
         raise ValueError("Fraud model feature contract mismatch")
+    if artifact.get("format_version", 1) not in {1, SHAP_ARTIFACT_FORMAT}:
+        raise ValueError("Fraud model format version is unsupported")
+    if (
+        not isinstance(artifact.get("version"), str)
+        or not callable(getattr(artifact.get("model"), "predict_proba", None))
+        or len(artifact.get("baseline", ())) != len(FEATURES)
+        or not all(isfinite(value) for value in artifact["baseline"])
+    ):
+        raise ValueError("Fraud model artifact is incomplete")
     return artifact
 
 
-def explain_model(model, values, predicted, baseline):
+def explain_legacy_model(model, values, predicted, baseline):
     # Feature replacement works for all benchmark models. Effects are not additive.
     effects = []
     for index, label in enumerate(LABELS):
@@ -113,7 +125,11 @@ def score_fraud(features: FraudFeatures, artifact: dict | None = None):
         if not isfinite(probability) or not 0 <= probability <= 1:
             raise ValueError("Fraud model probability is invalid")
         score = round(probability * 100)
-        contributions = explain_model(model, values, probability, artifact["baseline"])
+        if artifact.get("format_version") == SHAP_ARTIFACT_FORMAT:
+            explained = probability_shap(model, [values], artifact["baseline"])
+            contributions = zip(LABELS, explained.values[0] * 100, strict=True)
+        else:
+            contributions = explain_legacy_model(model, values, probability, artifact["baseline"])
         method = artifact["version"]
     else:
         contributions = list(
@@ -133,10 +149,12 @@ def score_fraud(features: FraudFeatures, artifact: dict | None = None):
         score = min(100, round(sum(value for _, value in contributions)))
         probability = None
         method = "weighted-rules-v1"
+    ranked = sorted(
+        ((label, value) for label, value in contributions if isfinite(value) and value >= 1),
+        key=lambda item: (-item[1], item[0]),
+    )
     factors = [
-        {"label": label, "contribution": round(value, 2)}
-        for label, value in sorted(contributions, key=lambda item: -item[1])[:5]
-        if value >= 1
+        {"label": label, "contribution": round(float(value), 2)} for label, value in ranked[:5]
     ]
     return {
         "risk_score": score,

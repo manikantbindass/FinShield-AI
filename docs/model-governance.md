@@ -1,11 +1,28 @@
-# Model governance
+# Fraud model governance
 
 > **FinShield AI is an independent open-source reference implementation. It is not affiliated with, endorsed by, or operated by the Reserve Bank of India (RBI), the Government of India, or any financial institution. The project uses synthetic/demo data and publicly available information for research, education, and engineering purposes.**
 
-1. Train with `python -m ml.pipelines.train`. Independent synthetic generator seeds produce training, selection, and held-out samples. Stratification comes from the fixed rate per sample. UUIDs and scenario labels are excluded from the feature matrix.
-2. Compare average precision, precision and recall at the selected threshold, and Brier score for probability outputs. Isolation Forest reports its anomaly threshold separately. The benchmark also emits mean absolute SHAP attributions for the XGBoost model.
-3. Register the generated artifact with `python -m scripts.register_model --organization <uuid> --artifact ml/models/fraud.joblib`. The model card records its SHA-256.
-4. A role with `model:write` can approve or reject a candidate and must record limitations and mitigations. An approved model can subsequently be retired.
-5. Serve a vetted artifact by configuring `MODEL_PATH` to the read-only local file and restarting the API. The service checks the registered SHA-256 against a human-approved version in the organization before deserializing the model. Historical scores stay associated with their original method. Load artifacts only from trusted operator-controlled storage because the joblib format executes Python deserialization.
+## Train and compare
 
-Rule scores are weighted indicators. They carry no confidence probability. Classifier scores derive from model probabilities and report the same probability as the API confidence field. Local feature comparisons describe model sensitivity, while the separate SHAP evaluation summarizes XGBoost feature attribution on a sample. Neither measure establishes causal relationships or performance on real banking activity.
+```bash
+python -m ml.pipelines.train --observations 6500
+```
+
+Logistic Regression, Random Forest, and XGBoost produce classifier probabilities. A sigmoid calibrator fits each classifier's outputs on a separate synthetic sample. Isolation Forest learns from legitimate training rows and contributes anomaly rankings to the comparison. The pipeline ranks probability models by validation average precision, with lower Brier score breaking ties. The held-out sample measures the selected model and the other candidates. [Benchmark and metrics](../ml/evaluation/README.md) · [Probability calibration](https://scikit-learn.org/stable/modules/calibration.html)
+
+The feature order is fixed across training and inference. The amount input is the transaction amount relative to its expected baseline, `amount_ratio`. The other inputs are hourly transaction count, account age, beneficiary age, device age, login anomaly, IP anomaly, time anomaly, location anomaly, velocity relative to baseline, historical risk, and network risk. Ages are in days and anomaly and risk inputs are bounded from 0 to 1. UUIDs and synthetic labels stay outside the model features.
+
+## Register and serve
+
+1. Register the artifact with `python -m scripts.register_model --organization <uuid> --artifact ml/models/fraud.joblib`. The generated manifest includes split details, metrics, explanation metadata, and the artifact SHA-256.
+2. A role with `model:write` can approve or reject a candidate and records limitations and mitigations. The same workflow can retire a previously approved version.
+3. Set `MODEL_PATH` in the API process to the vetted, read-only artifact and restart the API. Keep joblib artifacts in trusted operator-controlled storage because deserialization executes Python code. FinShield verifies the SHA-256 and organization approval before loading the artifact.
+4. Record a transaction through `POST /v1/fraud/transactions` and score it through `POST /v1/fraud/transactions/{transaction_id}/score` with a session that has `fraud:score`. The score and its explanations are persisted on the first successful request. Later requests return the original score and model version.
+
+## Score and reasons
+
+The API returns `transaction_id`, `risk_score`, `risk_level`, `confidence`, and `reasons`, plus `method` and numerical `factors` for audit and display. The confidence is the probability calibrated on the synthetic population, and the risk score is that value rounded to a 0–100 scale. The levels are `LOW` (0–34), `MEDIUM` (35–59), `HIGH` (60–79), and `CRITICAL` (80–100).
+
+For Phase 7 artifacts, exact SHAP explains the served probability against the median feature profile of legitimate synthetic training rows. The API saves up to five risk-increasing reasons. A factor reports the contribution in percentage points, with a minimum of one point for display. The benchmark also reports mean absolute SHAP values on 64 held-out transactions. [SHAP ExactExplainer](https://shap.readthedocs.io/en/latest/generated/shap.ExactExplainer.html)
+
+An API with no configured model uses the weighted rules and returns `null` confidence. Previously registered artifacts continue to use their original feature-sensitivity explanation. Treat scores and attributions as inputs to analyst review. The benchmark measures performance on generated banking scenarios.
