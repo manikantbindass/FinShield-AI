@@ -51,7 +51,7 @@ For local Python/Node development, testing, and dependency updates, see [Develop
 | Fraud intelligence | Transaction list, risk scores, contributing factors, synthetic model comparison, and human model approval |
 | Transfer networks | Neo4j account projection, React Flow explorer, components, centrality, communities, transfer motifs, and shared infrastructure |
 | Investigation | Evidence-linked incident reports, optional model prioritization, and separate human review. [Investigation assistant](docs/investigation-assistant.md) |
-| Regulatory intelligence | UTF-8 and text-PDF ingestion, tenant-scoped vector retrieval, source passages, and abstention |
+| Regulatory intelligence | Text, HTML, and text-PDF ingestion, source metadata, tenant-scoped vector retrieval, excerpt citations, and abstention |
 | Compliance | Requirement approval, technical control mapping, evidence verification, assessment, risk, and remediation |
 | Cyber risk | Defensive analysis of authentication, endpoint, credential, and privilege-change signals |
 | Operations | Alerts, aggregate JSON reports, identity administration, model review history, audit records, metrics, and tracing |

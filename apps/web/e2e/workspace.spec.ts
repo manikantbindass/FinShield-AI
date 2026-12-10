@@ -43,9 +43,30 @@ test("returns cited evidence and respects source abstention", async ({ page }) =
   await question.fill("What does the payment security standard say about privileged authentication?");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByText("Synthetic payment security standard · Synthetic")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Source citation 1" })).toHaveAttribute("href", /^#regulatory-source-/);
   await question.fill("Quantum livestock harvest greenhouse");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByText("Insufficient evidence in indexed sources.")).toBeVisible();
+});
+
+test("indexes HTML guidance and opens its cited passage", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Regulatory Intelligence", exact: true }).click();
+  await page.locator("summary").filter({ hasText: /^Index a document$/ }).click();
+  await page.getByLabel("Document category").selectOption("SYNTHETIC");
+  await page.getByLabel("Public HTTPS source").fill("https://example.invalid/browser-fixture");
+  await page.getByLabel("Document file").setInputFiles({ name: "guidance.html", mimeType: "text/html", buffer: Buffer.from(
+    '<html><head><title>Browser guidance fixture</title><meta name="dc.publisher" content="FinShield Fixture"><meta name="dc.date.issued" content="2025-04-12"></head><body><p>Synthetic operators must verify signed processing receipts.</p></body></html>',
+  ) });
+  await page.locator("form").filter({ has: page.getByLabel("Document file") })
+    .getByRole("button", { name: "Index a document", exact: true }).click();
+  await expect(page.getByText("Document indexed.")).toBeVisible();
+  await page.getByLabel("Filter source category").selectOption("SYNTHETIC");
+  await page.getByLabel("Regulatory question").fill("Must synthetic operators verify signed processing receipts?");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Browser guidance fixture · Synthetic")).toBeVisible();
+  await page.getByRole("button", { name: "Read indexed passages" }).click();
+  await expect(page.getByRole("heading", { name: "Requirement candidates" })).toBeVisible();
+  await expect(page.getByText("Synthetic operators must verify signed processing receipts.", { exact: true }).first()).toBeVisible();
 });
 
 test("traces graph signals to accounts and linked entities", async ({ page }) => {

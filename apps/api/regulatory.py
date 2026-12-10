@@ -15,6 +15,7 @@ from apps.api.analytics import mapping_rows, one
 from apps.api.auth import Principal, require
 from apps.api.config import settings
 from apps.api.db import add, audit, session
+from apps.api.regulatory_schema_v1 import DocumentKind, document_metadata
 from services.compliance_engine.retrieval import answer, ingest
 from services.document_engine.parsing import requirement_candidates
 
@@ -27,18 +28,22 @@ class StrictInput(BaseModel):
 
 
 class Document(StrictInput):
-    title: str = Field(min_length=3, max_length=200)
-    publisher: str = Field(min_length=3, max_length=120)
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    publisher: str | None = Field(default=None, min_length=3, max_length=120)
     source_url: HttpUrl
-    published_on: date
+    published_on: date | None = None
     synthetic: bool
-    media: Literal["text/plain", "application/pdf"]
+    document_kind: DocumentKind | None = None
+    document_number: str | None = Field(default=None, min_length=1, max_length=120)
+    media: Literal["text/plain", "text/html", "application/pdf"]
     content_base64: str = Field(min_length=4, max_length=2_000_000)
 
 
 class Question(StrictInput):
     question: Annotated[str, Field(min_length=3, max_length=500)]
     use_provider: bool = False
+    document_kind: DocumentKind | None = None
+    regulation_id: UUID | None = None
 
 
 class Requirement(StrictInput):
@@ -90,7 +95,13 @@ def documents(
 ):
     return mapping_rows(
         db,
-        select(s.regulations)
+        select(
+            s.regulations,
+            document_metadata.c.document_kind,
+            document_metadata.c.document_number,
+            document_metadata.c.media_type,
+        )
+        .outerjoin(document_metadata, document_metadata.c.regulation_id == s.regulations.c.id)
         .where(s.regulations.c.org_id == actor.org_id)
         .order_by(s.regulations.c.created_at.desc(), s.regulations.c.id)
         .limit(100),
@@ -142,6 +153,8 @@ def index(
             source_url=str(body.source_url),
             published_on=body.published_on,
             synthetic=body.synthetic,
+            document_kind=body.document_kind,
+            document_number=body.document_number,
         )
         if count:
             audit(db, actor.org_id, actor.id, "regulation.index", identifier, chunks=count)
@@ -160,7 +173,15 @@ def query(
     actor: Principal = Depends(require("regulatory:read")),
     db: Session = Depends(session),
 ):
-    response = answer(db, actor.org_id, body.question, settings(), use_provider=body.use_provider)
+    response = answer(
+        db,
+        actor.org_id,
+        body.question,
+        settings(),
+        use_provider=body.use_provider,
+        document_kind=body.document_kind,
+        regulation_id=body.regulation_id,
+    )
     audit(
         db,
         actor.org_id,

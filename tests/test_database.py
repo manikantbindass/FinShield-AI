@@ -14,6 +14,8 @@ from apps.api.db import add, database, utcnow
 from apps.api.passwords import hasher
 from conftest import EMAIL
 from scripts import seed_demo
+from services.compliance_engine.retrieval import answer, embed
+from services.document_engine.parsing import parse_document
 
 ENTITIES = (
     s.users,
@@ -45,6 +47,25 @@ ENTITIES = (
 )
 
 
+def seed_legacy_document(db, org_id, data, media, **attributes):
+    digest, passages = parse_document(data, media)
+    identifier = add(db, s.regulations, org_id=org_id, sha256=digest, **attributes)
+    db.execute(
+        s.chunks.insert(),
+        [
+            {
+                "org_id": org_id,
+                "regulation_id": identifier,
+                "position": position,
+                "embedding": embed(passage["content"]),
+                **passage,
+            }
+            for position, passage in enumerate(passages, 1)
+        ],
+    )
+    return identifier, len(passages)
+
+
 def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", deployment)
     monkeypatch.setenv("ENVIRONMENT", "test")
@@ -57,6 +78,7 @@ def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypa
         command.upgrade(migration, "0002")
         with monkeypatch.context() as legacy, Session(engine) as db, db.begin():
             legacy.setattr(seed_demo, "seed_history", lambda *_: None)
+            legacy.setattr(seed_demo, "ingest", seed_legacy_document)
             org = seed_demo.seed(db, EMAIL, password_hash, customers=28, count=220)
             account = db.execute(select(s.users).where(s.users.c.email == EMAIL)).mappings().one()
             transfer = db.execute(select(s.transactions).limit(1)).mappings().one()
@@ -90,6 +112,14 @@ def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypa
                 .one()
                 == transfer
             )
+            legacy_answer = answer(
+                db,
+                org,
+                "What does the payment security standard say about privileged authentication?",
+                settings(),
+            )
+            assert legacy_answer["sources"][0]["document_kind"] is None
+            assert legacy_answer["sources"][0]["synthetic"] is True
     finally:
         engine.dispose()
         settings.cache_clear()
