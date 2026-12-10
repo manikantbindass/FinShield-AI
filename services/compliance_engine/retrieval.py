@@ -7,7 +7,10 @@ from sqlalchemy import select
 
 from apps.api import schema_v1 as s
 from apps.api.db import add
-from services.document_engine.parsing import parse_document
+from apps.api.regulatory_schema_v1 import document_metadata
+from services.compliance_engine.grounding import CURRENT, supported_excerpt
+from services.document_engine.metadata import source_metadata
+from services.document_engine.parsing import read_document
 
 INSUFFICIENT = "Insufficient evidence in indexed sources."
 STOP = set(
@@ -54,16 +57,20 @@ def embed(text):
 
 
 def ingest(db, org_id, data, media, **metadata):
-    digest, passages = parse_document(data, media)
+    parsed = read_document(data, media)
     found = db.execute(
         select(s.regulations.c.id).where(
             s.regulations.c.org_id == org_id,
-            s.regulations.c.sha256 == digest,
+            s.regulations.c.sha256 == parsed.digest,
         )
     ).scalar_one_or_none()
     if found:
         return found, 0
-    doc_id = add(db, s.regulations, org_id=org_id, sha256=digest, **metadata)
+    document, classification = source_metadata(parsed, **metadata)
+    doc_id = add(db, s.regulations, org_id=org_id, sha256=parsed.digest, **document)
+    db.execute(
+        document_metadata.insert().values(regulation_id=doc_id, media_type=media, **classification)
+    )
     db.execute(
         s.chunks.insert(),
         [
@@ -74,13 +81,13 @@ def ingest(db, org_id, data, media, **metadata):
                 "embedding": embed(passage["content"]),
                 **passage,
             }
-            for index, passage in enumerate(passages, 1)
+            for index, passage in enumerate(parsed.passages, 1)
         ],
     )
-    return doc_id, len(passages)
+    return doc_id, len(parsed.passages)
 
 
-def retrieve(db, org_id, question):
+def retrieve(db, org_id, question, *, document_kind=None, regulation_id=None):
     vector = embed(question)
     select_chunks = (
         select(
@@ -88,23 +95,33 @@ def retrieve(db, org_id, question):
             s.chunks.c.position,
             s.chunks.c.page,
             s.chunks.c.content,
+            s.regulations.c.id.label("regulation_id"),
             s.regulations.c.title,
             s.regulations.c.publisher,
             s.regulations.c.source_url,
             s.regulations.c.published_on,
             s.regulations.c.synthetic,
+            s.regulations.c.sha256,
+            document_metadata.c.document_kind,
+            document_metadata.c.document_number,
         )
         .join(s.regulations, s.chunks.c.regulation_id == s.regulations.c.id)
+        .outerjoin(document_metadata, document_metadata.c.regulation_id == s.regulations.c.id)
         .where(
             s.chunks.c.org_id == org_id,
+            s.regulations.c.org_id == org_id,
         )
     )
+    if document_kind is not None:
+        select_chunks = select_chunks.where(document_metadata.c.document_kind == document_kind)
+    if regulation_id is not None:
+        select_chunks = select_chunks.where(s.regulations.c.id == regulation_id)
     if db.bind.dialect.name == "postgresql":
         distance = s.chunks.c.embedding.cosine_distance(vector)
         rows = db.execute(
             select_chunks.add_columns((1 - distance).label("similarity"))
             .order_by(distance)
-            .limit(15)
+            .limit(40)
         ).mappings()
         return [dict(row) for row in rows]
     candidates = []
@@ -119,7 +136,7 @@ def retrieve(db, org_id, question):
             )
         )
         candidates.append(record)
-    return sorted(candidates, key=lambda item: -item["similarity"])[:15]
+    return sorted(candidates, key=lambda item: (-item["similarity"], item["id"]))[:40]
 
 
 def select_passages(config, question, sources):
@@ -156,7 +173,10 @@ def select_passages(config, question, sources):
             },
         )
         response.raise_for_status()
-        chosen = response.json()["choices"][0]["message"]["content"].strip()
+        message = response.json()["choices"][0]["message"]
+        if message.get("tool_calls"):
+            return sources[:3]
+        chosen = message["content"].strip()
         if chosen == "0":
             return []
         if re.fullmatch(r"[1-9]\d?(?:\s*,\s*[1-9]\d?){0,2}", chosen):
@@ -168,15 +188,23 @@ def select_passages(config, question, sources):
     return sources[:3]
 
 
-def answer(db, org_id, question, config, *, use_provider=False):
-    words = tokens(question)
-    if not words:
+def answer(
+    db, org_id, question, config, *, use_provider=False, document_kind=None, regulation_id=None
+):
+    if not tokens(question) or CURRENT.search(question):
         return {"answer": INSUFFICIENT, "sources": []}
     sources = []
-    for row in retrieve(db, org_id, question):
-        hits = words & tokens(row["content"])
-        if row.pop("similarity") >= 0.18 and len(hits) >= min(2, len(words)):
-            sources.append(row)
+    seen = set()
+    for row in retrieve(
+        db, org_id, question, document_kind=document_kind, regulation_id=regulation_id
+    ):
+        excerpt = supported_excerpt(question, row)
+        if excerpt and (key := (row["regulation_id"], excerpt)) not in seen:
+            seen.add(key)
+            row.pop("similarity")
+            sources.append({**row, "content": excerpt})
+        if len(sources) == 8:
+            break
     chosen = select_passages(config, question, sources) if use_provider else sources[:3]
     if not chosen:
         return {"answer": INSUFFICIENT, "sources": []}

@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 
 type Row = Record<string, unknown> & { id: string };
 type Column = { key: string; label: string; render?: (row: Row) => ReactNode };
-type ControlField = { name: string; label: string; kind?: string; values?: { value: string; label: string }[]; optional?: boolean };
+type ControlField = { name: string; label: string; kind?: string; values?: { value: string; label: string }[]; optional?: boolean; accept?: string };
 const choice = (...values: string[]) => values.map((value) => ({ value, label: value.replaceAll("_", " ") }));
 const descriptions: Record<string, string> = {
   fraud: "Review transaction scores and the factors behind them.",
@@ -80,11 +80,11 @@ function Form({ title, fields, submit, busy }: {
     <form className="inline-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
       event.preventDefault(); submit(new FormData(event.currentTarget));
     }}>
-      {fields.map(({ name, label, kind = "text", values, optional }) => <label key={name}>{label}
+      {fields.map(({ name, label, kind = "text", values, optional, accept }) => <label key={name}>{label}
         {values ? <select name={name} required={!optional}><option value="">Choose…</option>
           {values.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select> :
           kind === "textarea" ? <textarea name={name} maxLength={2000} required={!optional} /> :
-          kind === "file" ? <input name={name} type="file" accept=".txt,.pdf,text/plain,application/pdf" required={!optional} /> :
+          kind === "file" ? <input name={name} type="file" accept={accept ?? ".txt,.pdf,text/plain,application/pdf"} required={!optional} /> :
           <input name={name} type={kind} min={kind === "number" ? 0 : undefined} max={kind === "number" ? 100 : undefined}
             autoComplete={kind === "password" ? "new-password" : undefined} minLength={kind === "password" ? 14 : undefined}
             required={!optional} />}
@@ -174,21 +174,32 @@ function Investigation({ profile }: { profile: Profile }) {
   </>;
 }
 
+const regulatoryKinds: Record<string, string> = {
+  RBI_CIRCULAR: "RBI circular", RBI_NOTIFICATION: "RBI notification", RBI_MASTER_DIRECTION: "RBI master direction",
+  PUBLIC_REGULATORY_GUIDANCE: "Public regulatory guidance", PUBLIC_CYBERSECURITY_GUIDANCE: "Public cybersecurity guidance",
+  SYNTHETIC: "Synthetic",
+};
+const kindOptions = Object.entries(regulatoryKinds).map(([value, label]) => ({ value, label }));
 type Retrieval = { answer: string; sources: { id: string; title: string; publisher: string; position: number; page: number | null;
-  published_on: string; source_url: string; synthetic: boolean; content: string }[] };
+  published_on: string; source_url: string; synthetic: boolean; content: string; document_kind: string | null;
+  document_number: string | null; regulation_id: string }[] };
 
 async function documentPayload(form: FormData) {
   const file = form.get("file");
-  if (!(file instanceof File) || !file.size || file.size > 1_500_000) throw new Error("Choose a text or PDF file up to 1.5 MB.");
+  if (!(file instanceof File) || !file.size || file.size > 1_500_000) throw new Error("Choose a text, HTML, or PDF file up to 1.5 MB.");
+  const name = file.name.toLowerCase();
+  const media = name.endsWith(".pdf") ? "application/pdf" : /\.html?$/.test(name) ? "text/html" : name.endsWith(".txt") ? "text/plain" : undefined;
+  if (!media) throw new Error("Choose a .txt, .html, .htm, or .pdf file.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   let content = "";
   for (let index = 0; index < bytes.length; index += 8192) {
     content += String.fromCharCode(...bytes.subarray(index, index + 8192));
   }
+  const kind = form.get("document_kind") || undefined;
   return {
-    title: form.get("title"), publisher: form.get("publisher"), published_on: form.get("published_on"),
-    source_url: form.get("source_url"), synthetic: form.get("synthetic") === "Synthetic",
-    media: file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "text/plain",
+    title: form.get("title") || undefined, publisher: form.get("publisher") || undefined,
+    published_on: form.get("published_on") || undefined, document_number: form.get("document_number") || undefined,
+    source_url: form.get("source_url"), synthetic: kind === "SYNTHETIC", document_kind: kind, media,
     content_base64: btoa(content),
   };
 }
@@ -198,7 +209,7 @@ function Regulatory({ profile }: { profile: Profile }) {
   const [document, setDocument] = useState<string>();
   const draft = useWrite(profile);
   const ask = useMutation({
-    mutationFn: (question: string) => api<Retrieval>("/regulatory/query", { method: "POST", body: { question }, profile }),
+    mutationFn: (body: { question: string; document_kind?: string }) => api<Retrieval>("/regulatory/query", { method: "POST", body, profile }),
   });
   const upload = useMutation({
     mutationFn: async (form: FormData) => api("/regulatory/documents", {
@@ -208,33 +219,50 @@ function Regulatory({ profile }: { profile: Profile }) {
   });
   return <>
     <Panel title="Search the source library" description="Answers quote indexed passages and cite their source.">
-      <form className="query-form" onSubmit={(event) => {
+      <form className="query-form regulatory-query" onSubmit={(event) => {
         event.preventDefault();
-        const result = z.string().trim().min(3).max(500).safeParse(new FormData(event.currentTarget).get("question"));
-        if (result.success) ask.mutate(result.data);
+        const form = new FormData(event.currentTarget);
+        const result = z.string().trim().min(3).max(500).safeParse(form.get("question"));
+        const kind = form.get("kind");
+        if (result.success) ask.mutate({ question: result.data, document_kind: typeof kind === "string" && kind ? kind : undefined });
       }}>
         <label className="sr-only" htmlFor="regulatory-query">Regulatory question</label>
         <input id="regulatory-query" name="question" placeholder="What does the synthetic standard say about privileged MFA?" required minLength={3} maxLength={500} />
+        <label className="sr-only" htmlFor="regulatory-kind">Filter source category</label>
+        <select id="regulatory-kind" name="kind"><option value="">All categories</option>
+          {kindOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+        </select>
         <Button disabled={ask.isPending}><Search size={16} /> {ask.isPending ? "Searching…" : "Search"}</Button>
       </form>
       {ask.error && <p role="alert" className="notice error">{ask.error.message}</p>}
-      {ask.data && <div className="result"><p className="preserve">{ask.data.answer}</p>
-        {ask.data.sources.length > 0 && <ol className="sources">{ask.data.sources.map((source) => <li key={source.id}>
-          {source.synthetic ? <strong>{source.title} · Synthetic</strong> : <a href={source.source_url} target="_blank" rel="noreferrer">
-            {source.title} <ExternalLink size={14} /></a>}
-          <small>{source.publisher} · {source.published_on} · Passage {source.position}{source.page && " · Page " + source.page}</small>
-        </li>)}</ol>}
+      {ask.data && <div className="result">
+        {ask.data.sources.length ? <>
+          <div className="regulatory-quotes" aria-label="Cited excerpts">{ask.data.sources.map((source, index) => <blockquote key={source.id}>
+            <a href={`#regulatory-source-${source.id}`} aria-label={`Source citation ${index + 1}`}>[{index + 1}]</a> {source.content}
+          </blockquote>)}</div>
+          <ol className="sources regulatory-sources" aria-label="Source references">{ask.data.sources.map((source) => <li key={source.id} id={`regulatory-source-${source.id}`}>
+            {source.synthetic ? <strong>{source.title} · Synthetic</strong> : <a href={source.source_url} target="_blank" rel="noreferrer">
+              {source.title} <ExternalLink size={14} /></a>}
+            <small>{source.publisher} · {source.published_on} · Passage {source.position}{source.page && " · Page " + source.page}</small>
+            {source.document_kind && !source.synthetic && <small>{regulatoryKinds[source.document_kind]}{source.document_number && ` · ${source.document_number}`}</small>}
+            <button className="regulatory-passage-link" type="button" onClick={() => setDocument(source.regulation_id)}>Read indexed passages</button>
+          </li>)}</ol>
+        </> : <p role="status">{ask.data.answer}</p>}
       </div>}
     </Panel>
     <Panel title="Indexed documents">
       {profile.permissions.includes("regulatory:write") && <Form title="Index a document" busy={upload.isPending} submit={(form) => upload.mutate(form)}
-        fields={[{ name: "title", label: "Title" }, { name: "publisher", label: "Publisher" }, { name: "source_url", label: "Public HTTPS source", kind: "url" },
-          { name: "published_on", label: "Publication date", kind: "date" }, { name: "synthetic", label: "Document type", values: choice("Public", "Synthetic") },
-          { name: "file", label: "Document file", kind: "file" }]} />}
+        fields={[{ name: "source_url", label: "Public HTTPS source", kind: "url" },
+          { name: "document_kind", label: "Document category", values: kindOptions, optional: true },
+          { name: "title", label: "Title override", optional: true }, { name: "publisher", label: "Publisher override", optional: true },
+          { name: "published_on", label: "Publication date override", kind: "date", optional: true },
+          { name: "document_number", label: "Document number override", optional: true },
+          { name: "file", label: "Document file", kind: "file", accept: ".txt,.htm,.html,.pdf,text/plain,text/html,application/pdf" }]} />}
       {upload.error && <p className="notice error" role="alert">{upload.error.message}</p>}
       {upload.isSuccess && <p className="notice" role="status">Document indexed.</p>}
       <Read<Row[]> path="/regulatory/documents" profile={profile}>{(rows) => <Table rows={rows}
-        columns={[{ key: "title", label: "Title" }, { key: "publisher", label: "Publisher" }, { key: "published_on", label: "Published" }, { key: "synthetic", label: "Synthetic" }]}
+        columns={[{ key: "title", label: "Title" }, { key: "publisher", label: "Publisher" }, { key: "published_on", label: "Published" },
+          { key: "document_kind", label: "Category", render: (row) => regulatoryKinds[String(row.document_kind)] ?? (row.synthetic ? "Synthetic" : "Unclassified") }]}
         action={(row) => <Button variant="outline" onClick={() => setDocument(row.id)}>Read passages</Button>} />}</Read>
       {document && <Read<Row[]> path={"/regulatory/documents/" + document + "/passages"} profile={profile}>{(rows) =>
         <Table rows={rows} columns={[{ key: "id", label: "Passage ID" }, { key: "position", label: "Passage" }, { key: "content", label: "Text" }]} />}</Read>}

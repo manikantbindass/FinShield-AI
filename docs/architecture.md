@@ -22,7 +22,7 @@ The current ML workloads use CPU-based estimators and hashed term vectors. PyTor
 2. The API resolves an opaque browser session, checks application permissions and organization, and requires an exact origin and a session-bound token for mutations.
 3. PostgreSQL is the transactional system of record. Composite foreign keys prevent cross-organization references and UUIDs identify entities. Tenant predicates are applied at the API and services.
 4. Redis stores distributed request counters. Neo4j materializes a tenant-scoped projection from bounded relational transfer rows. NetworkX runs graph analytics on that sample.
-5. Regulatory passages are stored with a content hash, publisher metadata, optional PDF page, and a deterministic vector. Retrieval combines cosine similarity and lexical overlap.
+5. Regulatory text, HTML, and PDF ingestion records the source, publication metadata, content hash, and page-aware passage vectors. Retrieval verifies the question's specific terms within indexed excerpts before citing them. [Regulatory ingestion](../regulatory/ingestion/README.md)
 6. Changes and their audit records commit together where applicable. Application logs record route templates, status, latency, and a generated request ID. With OTLP enabled, each application request's trace and span IDs appear in the corresponding structured log.
 
 ```mermaid

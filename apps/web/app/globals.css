@@ -141,6 +141,15 @@ textarea { min-height: 64px; resize: vertical; }
 .sources { list-style: decimal; }
 .sources a { display: inline-flex; align-items: center; gap: 5px; color: #3156b0; text-decoration: underline; }
 .sources small { display: block; }
+.regulatory-query { flex-wrap: wrap; }
+.regulatory-query input { flex: 1 1 300px; min-width: 0; }
+.regulatory-query select { min-width: 0; max-width: 100%; }
+.regulatory-quotes { display: grid; gap: 8px; }
+.regulatory-quotes blockquote { margin: 0; padding: 9px 11px; border-inline-start: 3px solid #5478a1; background: #fff; }
+.regulatory-quotes a, .regulatory-passage-link { color: #254f80; text-decoration: underline; text-underline-offset: 2px; }
+.regulatory-sources li { scroll-margin-top: 90px; padding: 6px; }
+.regulatory-sources li:target { outline: 2px solid #b4873b; border-radius: 5px; }
+.regulatory-passage-link { font-size: 0.8rem; }
 .investigation-draft { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 16px; margin: 0 16px 13px; }
 .investigation-draft > label { display: grid; gap: 4px; flex: 1 1 235px; min-width: 0; max-width: 390px; font-size: 0.83rem; font-weight: 600; color: #354b64; }
 .investigation-draft input:not([type="checkbox"]) { min-width: 0; padding: 8px; border: 1px solid #c5d0dd; border-radius: 7px; color: #203650; background: #fff; }
