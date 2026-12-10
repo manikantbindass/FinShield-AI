@@ -1,10 +1,10 @@
-from sqlalchemy import select
-
 from apps.api import schema_v1 as s
 from apps.api.db import add
 
 
-def persist_score(db, org_id, domain, subject_id, result):
+def persist_score(db, org_id, domain, subject_id, result, *, model_version_id=None):
+    if result["confidence"] is not None and model_version_id is None:
+        raise ValueError("A model prediction requires its approved model version")
     score_id = add(
         db,
         s.risk_scores,
@@ -22,20 +22,11 @@ def persist_score(db, org_id, domain, subject_id, result):
             [{"org_id": org_id, "score_id": score_id, **factor} for factor in result["factors"]],
         )
     if result["confidence"] is not None:
-        version_id = db.execute(
-            select(s.model_versions.c.id).where(
-                s.model_versions.c.org_id == org_id,
-                s.model_versions.c.version == result["method"],
-                s.model_versions.c.status == "APPROVED",
-            )
-        ).scalar_one_or_none()
-        if version_id is None:
-            raise ValueError("Serving model version requires approval")
         add(
             db,
             s.model_predictions,
             org_id=org_id,
-            version_id=version_id,
+            version_id=model_version_id,
             score_id=score_id,
             probability=result["confidence"],
         )
