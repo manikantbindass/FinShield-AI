@@ -80,7 +80,7 @@ flowchart LR
   O --> D[Grafana and trace collector]
 ```
 
-[Architecture](docs/architecture.md) · [Database](docs/database.md) · [Development](docs/development.md) · [Deployment](docs/deployment.md) · [Permissions](docs/permissions.md) · [Regulatory ingestion](regulatory/ingestion/README.md) · [Model governance](docs/model-governance.md) · [Branding](docs/branding.md)
+[Architecture](docs/architecture.md) · [Database](docs/database.md) · [Graph fraud intelligence](docs/graph-fraud.md) · [Development](docs/development.md) · [Deployment](docs/deployment.md) · [Permissions](docs/permissions.md) · [Regulatory ingestion](regulatory/ingestion/README.md) · [Model governance](docs/model-governance.md) · [Branding](docs/branding.md)
 
 ## Project scope
 

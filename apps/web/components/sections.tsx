@@ -6,7 +6,7 @@ import { ArrowDownToLine, ArrowRight, ExternalLink, Plus, Search } from "lucide-
 import { z } from "zod";
 import { api, type Profile } from "@/lib/api";
 import { Badge, Empty } from "@/components/dashboard";
-import { NetworkDiagram, type Network } from "@/components/network";
+import { EntityDiagram, NetworkDiagram, PatternList, type AccountGraph, type Network, type NetworkSignal } from "@/components/network";
 import { Button } from "@/components/ui/button";
 
 type Row = Record<string, unknown> & { id: string };
@@ -325,6 +325,52 @@ function Reports({ profile }: { profile: Profile }) {
   </>}</Read></Panel>;
 }
 
+function NetworkWorkspace({ profile }: { profile: Profile }) {
+  const [days, setDays] = useState("");
+  const [focused, setFocused] = useState("");
+  const [signal, setSignal] = useState<NetworkSignal>();
+  const query = days ? `?days=${days}` : "";
+  const shared = signal?.anchor === focused && (signal.type === "shared device" || signal.type === "shared IP") ? signal.entity : undefined;
+  const detailQuery = new URLSearchParams(query);
+  if (shared) detailQuery.set(signal?.type === "shared device" ? "device_id" : "ip_id", shared.id);
+  const detailPath = `/graph/accounts/${focused}${detailQuery.size ? `?${detailQuery}` : ""}`;
+  return <Read<Network> path={`/graph${query}`} profile={profile}>{(data) => {
+    const account = data.nodes.find((node) => node.id === focused);
+    return <>
+      <Panel title="Account relationships" description={`${data.sample_size.toLocaleString("en-IN")} transfers · ${data.components} connected component${data.components === 1 ? "" : "s"} · ${data.communities} ${data.communities === 1 ? "community" : "communities"} · ${data.projection === "neo4j" ? "Neo4j" : "Relational projection"}${data.truncated ? " · Latest 3,000 transfers" : ""}`}>
+        <div className="network-toolbar">
+          <div className="network-field"><label htmlFor="network-days">Transfer window</label>
+            <select id="network-days" value={days} onChange={(event) => {
+              setDays(event.target.value); setSignal(undefined); setFocused("");
+            }}>
+              <option value="">All sampled transfers</option><option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option><option value="90">Last 90 days</option>
+            </select></div>
+          <div className="network-field"><label htmlFor="network-focus">Focus account</label>
+            <select id="network-focus" value={focused} onChange={(event) => setFocused(event.target.value)}>
+              <option value="">Network overview</option>
+              {focused && !account && <option value={focused}>{signal?.anchor === focused ? signal.anchor_label : "Selected account"}</option>}
+              {data.nodes.map((node) => <option key={node.id} value={node.id}>{node.label}</option>)}
+            </select></div>
+          {focused && <Button variant="outline" onClick={() => setFocused("")}>Back to overview</Button>}
+        </div>
+        {focused ? <Read<AccountGraph> path={detailPath} profile={profile}>{(details) => <>
+          <div className="network-account-summary" aria-label="Focused account metrics">
+            <span>{details.sample_size} related transfers{details.truncated ? " · Latest activity" : ""}</span>
+            {shared && <span>Shared entity <strong>{shared.label}</strong></span>}
+            {account && <><span>Degree centrality <strong>{account.centrality.toFixed(3)}</strong></span>
+              <span><strong>{account.in_degree}</strong> inbound · <strong>{account.out_degree}</strong> outbound counterparties</span></>}
+          </div>
+          <EntityDiagram key={detailPath} data={details} onFocus={setFocused} />
+        </>}</Read> : data.nodes.length ? <NetworkDiagram data={data} signal={signal} onFocus={setFocused} /> : <Empty>No relationships found.</Empty>}
+      </Panel>
+      <Panel title="Detected patterns"><PatternList key={days} data={data} signal={signal} onSelect={(item) => {
+        setSignal(item); if (item) setFocused("");
+      }} onFocus={setFocused} /></Panel>
+    </>;
+  }}</Read>;
+}
+
 function Module({ slug, profile }: { slug: string; profile: Profile }) {
   switch (slug) {
     case "fraud": return <ScoreExplorer key="fraud" profile={profile} fraud />;
@@ -342,14 +388,7 @@ function Module({ slug, profile }: { slug: string; profile: Profile }) {
     case "governance": return <Panel title="Model review history"><Read<Row[]> path="/governance/assessments" profile={profile}>{(rows) =>
       <Table rows={rows} columns={[{ key: "version_id", label: "Model version ID" }, badgeColumn("status", "Decision"),
         { key: "limitations", label: "Limitations" }, { key: "mitigations", label: "Mitigations" }, dated("created_at", "Reviewed (IST)")]} />}</Read></Panel>;
-    case "networks": return <Read<Network> path="/graph" profile={profile}>{(data) => <>
-      <Panel title="Account relationships" description={`${data.sample_size} transfers · ${data.components} components · ${data.communities} communities · ${data.projection}${data.truncated ? " · Bounded sample" : ""}`}>
-        {data.nodes.length ? <NetworkDiagram data={data} /> : <Empty>No relationships found.</Empty>}
-      </Panel><Panel title="Detected patterns"><div className="result">
-        {data.signals.length ? <ul>{data.signals.map((signal, index) =>
-          <li key={index}><strong className="capitalize">{signal.type}</strong> · {signal.nodes.length} linked accounts in signal sample</li>)}</ul> : <p>No patterns detected.</p>}
-      </div></Panel>
-    </>}</Read>;
+    case "networks": return <NetworkWorkspace profile={profile} />;
     default: return null;
   }
 }

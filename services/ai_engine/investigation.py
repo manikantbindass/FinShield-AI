@@ -104,7 +104,7 @@ def investigation(db, org_id, incident_id):
         key=lambda item: item["time"],
     )
     counterparts = {item["to_account"] for item in related if item["from_account"] in entities}
-    graph_scope = transaction_rows(db, org_id, account_ids)[:200]
+    graph_scope = transaction_rows(db, org_id, account_ids, limit=200)
     graph = analyze(graph_scope)
     return {
         "executive_summary": f"{incident['title']} scored {incident['score']}/100 "

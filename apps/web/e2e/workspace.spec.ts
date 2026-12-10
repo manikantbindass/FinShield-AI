@@ -48,6 +48,36 @@ test("returns cited evidence and respects source abstention", async ({ page }) =
   await expect(page.getByText("Insufficient evidence in indexed sources.")).toBeVisible();
 });
 
+test("traces graph signals to accounts and linked entities", async ({ page }) => {
+  await page.getByRole("link", { name: "Risk Networks" }).click();
+  await expect(page.getByLabel("Account transfer network")).toBeVisible();
+  const overview = await (await page.request.get("/api/v1/graph")).json();
+  if (process.env.CI) expect(overview.projection).toBe("neo4j");
+  expect(overview.signal_counts["shared device"]).toBeGreaterThan(0);
+
+  await page.getByLabel("Pattern type").selectOption("shared device");
+  await page.getByRole("list", { name: "Fraud signals" }).getByRole("button").first().click();
+  const pattern = page.getByLabel("Selected pattern");
+  await expect(pattern).toBeVisible();
+  await pattern.getByRole("button", { name: /^Explore / }).click();
+  await expect(page.getByLabel("Account entity graph")).toBeVisible();
+  await expect(page.getByLabel("Focused account metrics")).toContainText("Shared entity");
+  const legend = page.getByRole("list", { name: "Entity types" });
+  await expect(legend.getByText("Device", { exact: true })).toBeVisible();
+  await expect(legend.getByText("IP address", { exact: true })).toBeVisible();
+  const inspector = page.getByLabel("Inspect entity");
+  const transfer = await inspector.locator('option[value^="transaction:"]').first().getAttribute("value");
+  expect(transfer).toBeTruthy();
+  await inspector.selectOption(transfer!);
+  const relationships = page.getByRole("list", { name: "Selected entity relationships" });
+  await expect(relationships.getByText("Outgoing · Paid")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect(page.getByLabel("Account transfer network")).toBeVisible();
+});
+
 test("mobile navigation and logout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const openMenu = page.getByRole("button", { name: "Open menu" });
