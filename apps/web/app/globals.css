@@ -141,7 +141,32 @@ textarea { min-height: 64px; resize: vertical; }
 .sources { list-style: decimal; }
 .sources a { display: inline-flex; align-items: center; gap: 5px; color: #3156b0; text-decoration: underline; }
 .sources small { display: block; }
-.report-field + .report-field { margin-top: 12px; }
+.investigation-draft { display: flex; align-items: end; flex-wrap: wrap; gap: 10px 16px; margin: 0 16px 13px; }
+.investigation-draft > label { display: grid; gap: 4px; flex: 1 1 235px; min-width: 0; max-width: 390px; font-size: 0.83rem; font-weight: 600; color: #354b64; }
+.investigation-draft input:not([type="checkbox"]) { min-width: 0; padding: 8px; border: 1px solid #c5d0dd; border-radius: 7px; color: #203650; background: #fff; }
+.investigation-draft > .investigation-checkbox { display: flex; flex: 0 1 auto; align-items: center; gap: 7px; padding-bottom: 9px; }
+.investigation-checkbox input, .investigation-review input[type="checkbox"] { flex: none; width: 16px; height: 16px; min-height: 16px; margin: 0; accent-color: #254f80; }
+.investigation-queue { max-height: 315px; overflow: auto; }
+.investigation-report { margin: 0 16px 18px; border: 1px solid #dce4ee; border-radius: 11px; background: #fff; color: #243b56; overflow: hidden; }
+.investigation-status { display: flex; align-items: center; gap: 10px; padding: 11px 15px; background: #eef3f9; font-size: 0.8rem; }
+.investigation-field { display: grid; gap: 8px; padding: 14px 16px; border-top: 1px solid #e5ebf3; font-size: 0.88rem; }
+.investigation-field h3 { margin: 0; color: #1d3048; font-size: 1rem; }
+.investigation-field :is(p, ul, ol) { margin: 0; }
+.investigation-field :is(ul, ol) { display: grid; gap: 6px; padding-left: 19px; }
+.investigation-field .investigation-timeline, .investigation-field .investigation-entities, .investigation-field .investigation-evidence { list-style: none; padding-left: 0; max-height: 230px; overflow: auto; }
+.investigation-timeline li, .investigation-entities li, .investigation-evidence li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 5px 8px; border-radius: 5px; background: #f3f6fa; }
+.investigation-timeline time, .investigation-entities li span, .investigation-field small { font-size: 0.77rem; color: #50647f; }
+.investigation-citations { display: inline-flex; flex-wrap: wrap; gap: 3px 8px; }
+.investigation-citations a { font-size: 0.76rem; color: #254f80; text-decoration: underline; text-underline-offset: 2px; }
+.investigation-evidence li { scroll-margin-top: 85px; }
+.investigation-evidence li:target { outline: 2px solid #b4873b; outline-offset: -2px; background: #fff5e2; }
+.investigation-evidence code { font-size: 0.73rem; overflow-wrap: anywhere; }
+.investigation-transfers { margin: 0; }
+.investigation-impact { display: inline-block; padding: 1px 5px; border: 1px solid #c79e58; border-radius: 5px; background: #fff6df; color: #604611; font-size: 0.75rem; }
+.investigation-review { padding: 12px 16px; border-top: 1px solid #e5ebf3; background: #f4f7fb; }
+.investigation-review .section-actions { padding-inline: 0; }
+.investigation-review fieldset { border: 1px solid #cbd6e4; padding: 8px; border-radius: 6px; font-size: 0.82rem; }
+.investigation-review label { display: flex; align-items: start; gap: 7px; }
 pre { background: #e7edf6; color: #294262; padding: 9px; border-radius: 6px; overflow: auto; max-width: 65ch; }
 .network-canvas { height: clamp(340px, 58vh, 550px); margin: 3px 16px; border: 1px solid #dce4ee; border-radius: 10px; overflow: hidden; background: #f5f8fc; }
 .network-canvas .network-node { width: 168px; padding: 9px 10px; text-align: left; box-shadow: 0 2px 4px #1d37501a; cursor: pointer; }

@@ -7,7 +7,7 @@ from apps.api import schema_v1 as s
 from apps.api.db import add, audit
 from apps.api.passwords import hasher
 from ml.datasets.synthetic import identity
-from services.ai_engine.investigation import investigation
+from services.ai_engine.investigation import explain, investigation
 
 
 def seed_history(db, org_id, seed, at):
@@ -111,7 +111,7 @@ def seed_history(db, org_id, seed, at):
             org_id=org_id,
             incident_id=case,
             author_id=author,
-            report=investigation(db, org_id, case),
+            report=explain(investigation(db, org_id, case, verify_graph=False)),
             created_at=at - timedelta(hours=3 if approved else 1),
             review_state="APPROVED" if approved else "PENDING",
             reviewer_id=reviewer if approved else None,
