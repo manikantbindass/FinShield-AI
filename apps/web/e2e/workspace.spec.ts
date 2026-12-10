@@ -69,6 +69,24 @@ test("indexes HTML guidance and opens its cited passage", async ({ page }) => {
   await expect(page.getByText("Synthetic operators must verify signed processing receipts.", { exact: true }).first()).toBeVisible();
 });
 
+test("opens the control library and traces MFA evidence to its regulation", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Compliance", exact: true }).click();
+  const library = page.locator("section").filter({ has: page.getByRole("heading", { name: "Control library", exact: true }) });
+  await library.getByRole("button", { name: "Open AUTH-001" }).click();
+  await expect(library.locator("dt").filter({ hasText: /^Implementation guidance$/ })).toBeVisible();
+  await expect(library.locator("dd").filter({ hasText: "MFA configuration, enrollment export, and a privileged workflow test." })).toBeVisible();
+  await page.getByRole("button", { name: "Trace AUTH-001" }).click();
+  const trace = page.locator(".compliance-trace");
+  await expect(trace.getByRole("heading", { level: 3 })).toHaveText([
+    "Regulation", "Requirement", "Control", "Evidence", "Assessment", "Risk", "Remediation",
+  ]);
+  await expect(trace.getByText("PARTIALLY COMPLIANT", { exact: true })).toBeVisible();
+  await expect(trace.getByText("HIGH", { exact: true })).toBeVisible();
+  await expect(trace.getByText("Expand MFA coverage to identified privileged and high-risk workflows.")).toBeVisible();
+  await trace.getByText("Read source passage", { exact: true }).click();
+  await expect(trace.locator("blockquote")).toBeVisible();
+});
+
 test("traces graph signals to accounts and linked entities", async ({ page }) => {
   await page.getByRole("link", { name: "Risk Networks" }).click();
   await expect(page.getByLabel("Account transfer network")).toBeVisible();

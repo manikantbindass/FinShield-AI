@@ -12,7 +12,7 @@ from apps.api.analytics import mapping_rows, one
 from apps.api.auth import Credentials, Principal, require
 from apps.api.db import add, audit, session
 from apps.api.passwords import hasher
-from apps.api.regulatory import StrictInput, Text
+from apps.api.request_models import StrictInput, Text
 
 router = APIRouter(tags=["governance"])
 Role = Literal[
