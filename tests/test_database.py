@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
+from apps.api.compliance_schema import control_profiles
 from apps.api.config import settings
 from apps.api.db import add, database, utcnow
 from apps.api.passwords import hasher
@@ -66,6 +67,10 @@ def seed_legacy_document(db, org_id, data, media, **attributes):
     return identifier, len(passages)
 
 
+def seed_legacy_control(db, org_id, *, code, title, description, **_profile):
+    return add(db, s.controls, org_id=org_id, code=code, title=title, description=description)
+
+
 def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", deployment)
     monkeypatch.setenv("ENVIRONMENT", "test")
@@ -79,6 +84,7 @@ def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypa
         with monkeypatch.context() as legacy, Session(engine) as db, db.begin():
             legacy.setattr(seed_demo, "seed_history", lambda *_: None)
             legacy.setattr(seed_demo, "ingest", seed_legacy_document)
+            legacy.setattr(seed_demo, "add_control", seed_legacy_control)
             org = seed_demo.seed(db, EMAIL, password_hash, customers=28, count=220)
             account = db.execute(select(s.users).where(s.users.c.email == EMAIL)).mappings().one()
             transfer = db.execute(select(s.transactions).limit(1)).mappings().one()
@@ -89,6 +95,20 @@ def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypa
         }
         with Session(engine) as db, db.begin():
             assert seed_demo.seed(db, EMAIL, password_hash) == org
+            profiles = {
+                row.code: row
+                for row in db.execute(
+                    select(s.controls.c.code, control_profiles).join(
+                        control_profiles, control_profiles.c.control_uuid == s.controls.c.id
+                    )
+                )
+            }
+            assert (
+                profiles["AUTH-001"].requirement
+                == "Require MFA for privileged users of payment systems."
+            )
+            assert profiles["AUTH-001"].status == "NEEDS_REVIEW"
+            assert profiles["LOG-001"].owner == "Unassigned"
             counts = [db.scalar(select(func.count()).select_from(table)) for table in ENTITIES]
             assert all(counts)
             assert seed_demo.seed(db, EMAIL, password_hash) == org

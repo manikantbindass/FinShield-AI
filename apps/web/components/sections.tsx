@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 
 type Row = Record<string, unknown> & { id: string };
 type Column = { key: string; label: string; render?: (row: Row) => ReactNode };
-type ControlField = { name: string; label: string; kind?: string; values?: { value: string; label: string }[]; optional?: boolean; accept?: string };
+type ControlField = { name: string; label: string; kind?: string; values?: { value: string; label: string }[]; optional?: boolean; accept?: string; defaultValue?: string };
 const choice = (...values: string[]) => values.map((value) => ({ value, label: value.replaceAll("_", " ") }));
 const descriptions: Record<string, string> = {
   fraud: "Review transaction scores and the factors behind them.",
@@ -80,12 +80,12 @@ function Form({ title, fields, submit, busy }: {
     <form className="inline-form" onSubmit={(event: FormEvent<HTMLFormElement>) => {
       event.preventDefault(); submit(new FormData(event.currentTarget));
     }}>
-      {fields.map(({ name, label, kind = "text", values, optional, accept }) => <label key={name}>{label}
-        {values ? <select name={name} required={!optional}><option value="">Choose…</option>
+      {fields.map(({ name, label, kind = "text", values, optional, accept, defaultValue }) => <label key={name}>{label}
+        {values ? <select name={name} required={!optional} defaultValue={defaultValue}><option value="">Choose…</option>
           {values.map(({ value, label }) => <option value={value} key={value}>{label}</option>)}</select> :
-          kind === "textarea" ? <textarea name={name} maxLength={2000} required={!optional} /> :
+          kind === "textarea" ? <textarea name={name} maxLength={2000} required={!optional} defaultValue={defaultValue} /> :
           kind === "file" ? <input name={name} type="file" accept={accept ?? ".txt,.pdf,text/plain,application/pdf"} required={!optional} /> :
-          <input name={name} type={kind} min={kind === "number" ? 0 : undefined} max={kind === "number" ? 100 : undefined}
+          <input name={name} type={kind} min={kind === "number" ? 0 : undefined} max={kind === "number" ? 100 : undefined} defaultValue={defaultValue}
             autoComplete={kind === "password" ? "new-password" : undefined} minLength={kind === "password" ? 14 : undefined}
             required={!optional} />}
       </label>)}
@@ -287,35 +287,101 @@ const field = (name: string, label: string, kind?: string): ControlField => ({ n
 const options = (name: string, label: string, rows: Row[], key: string, optional = false): ControlField =>
   ({ name, label, optional, values: rows.map((row) => ({ value: row.id, label: String(row[key] || row.id) })) });
 
+const controlFields = [
+  field("name", "Name"), field("description", "Description", "textarea"),
+  field("requirement", "Control requirement", "textarea"),
+  field("implementation_guidance", "Implementation guidance", "textarea"),
+  field("evidence_required", "Evidence required", "textarea"),
+  { name: "risk_if_missing", label: "Risk if missing", values: choice("LOW", "MEDIUM", "HIGH", "CRITICAL") },
+  field("owner", "Owner"),
+  { name: "status", label: "Control status", values: choice("DRAFT", "ACTIVE", "RETIRED", "NEEDS_REVIEW") },
+];
+
+type Trace = Record<"regulation" | "passage" | "requirement" | "control" | "mapping", Row> &
+  { evidence: Row[]; assessments: Row[] };
+
+function MappingTrace({ trace }: { trace: Trace }) {
+  const { regulation, passage, requirement, control, mapping, evidence, assessments } = trace;
+  const latest = assessments[0];
+  return <ol className="compliance-trace">
+    <li><h3>Regulation</h3>
+      <p>{regulation.synthetic ? <strong>{cell(regulation.title)} · Synthetic</strong> :
+        <a href={String(regulation.source_url)} target="_blank" rel="noreferrer">{cell(regulation.title)} <ExternalLink size={13} /></a>}</p>
+      <p>{cell(regulation.publisher)} · {cell(regulation.published_on)} · Passage {cell(passage.position)}
+        {passage.page != null && <> · Page {cell(passage.page)}</>}</p>
+      <details><summary>Read source passage</summary><blockquote>{cell(passage.content)}</blockquote></details>
+    </li>
+    <li><h3>Requirement</h3><p>{cell(requirement.statement)}</p><Badge value={String(requirement.review_state)} /></li>
+    <li><h3>Control</h3><p>{cell(control.control_id)} · {cell(control.name)}</p><p>{cell(mapping.rationale)}</p></li>
+    <li><h3>Evidence</h3><Table rows={evidence} columns={[
+      { key: "description", label: "Evidence" }, { key: "reference", label: "Reference" }, { key: "verified", label: "Verified" },
+    ]} /></li>
+    <li><h3>Assessment</h3>{latest ? <>
+      <Badge value={String(latest.result)} /><p>{cell(latest.rationale)}</p>
+      {latest.evidence_reference != null && <p>Assessed evidence · {cell(latest.evidence_reference)}</p>}
+    </> : <p>No assessment recorded.</p>}</li>
+    <li><h3>Risk</h3>{latest ? <p><Badge value={String(latest.risk_level)} /> {cell(latest.risk)}/100</p> :
+      <p>Pending assessment.</p>}</li>
+    <li><h3>Remediation</h3><p>{latest ? cell(latest.remediation) : "Pending assessment."}</p></li>
+  </ol>;
+}
+
 function Compliance({ profile }: { profile: Profile }) {
   const write = useWrite(profile);
   const edit = profile.permissions.includes("compliance:write");
+  const [controlId, setControlId] = useState<string>();
+  const [mappingId, setMappingId] = useState<string>();
   return <Read<Catalog> path="/compliance" profile={profile}>{(data) => {
-    const panels: { key: keyof Catalog; title: string; create: string; columns: Column[]; fields: ControlField[]; action?: (row: Row) => ReactNode }[] = [
+    const control = data.controls.find((row) => row.id === controlId);
+    const controls = data.controls.map((row) => ({ ...row, label: cell(row.control_id) + " · " + cell(row.name) }));
+    const mappings = data.mappings.map((row) => ({ ...row, label: cell(row.control_code) + " · " + cell(row.requirement_statement) }));
+    const panels: { key: Exclude<keyof Catalog, "controls">; title: string; create: string; columns: Column[]; fields: ControlField[]; action?: (row: Row) => ReactNode }[] = [
       { key: "requirements", title: "Requirements", create: "Draft requirement", columns: [{ key: "statement", label: "Requirement" }, badgeColumn("review_state", "Status")],
         fields: [field("chunk_id", "Indexed passage ID"), field("statement", "Requirement", "textarea")],
         action: (row) => row.review_state === "DRAFT" && <Button variant="outline" onClick={() => write.mutate({ path: "/compliance/requirements/" + row.id + "/approve" })}>Approve</Button> },
-      { key: "controls", title: "Controls", create: "Create control", columns: [{ key: "code", label: "Code" }, { key: "title", label: "Control" }],
-        fields: [field("code", "Control code"), field("title", "Title"), field("description", "Description", "textarea")] },
-      { key: "mappings", title: "Control mappings", create: "Map control", columns: [{ key: "rationale", label: "Mapping rationale" }],
+      { key: "mappings", title: "Control mappings", create: "Map control", columns: [
+        { key: "control_code", label: "Control ID" }, { key: "requirement_statement", label: "Requirement" }, { key: "rationale", label: "Mapping rationale" }],
         fields: [options("requirement_id", "Approved requirement", data.requirements.filter((row) => row.review_state === "APPROVED"), "statement"),
-          options("control_id", "Control", data.controls, "title"), field("rationale", "Rationale", "textarea")] },
+          options("control_id", "Control", controls, "label"), field("rationale", "Rationale", "textarea")] },
       { key: "evidence", title: "Evidence", create: "Record evidence", columns: [{ key: "description", label: "Description" }, { key: "reference", label: "Reference" }, { key: "verified", label: "Verified" }],
-        fields: [options("mapping_id", "Mapping", data.mappings, "rationale"), field("description", "Description", "textarea"), field("reference", "Evidence reference")],
+        fields: [options("mapping_id", "Mapping", mappings, "label"), field("description", "Description", "textarea"), field("reference", "Evidence reference")],
         action: (row) => !row.verified && <Button variant="outline" onClick={() => write.mutate({ path: "/compliance/evidence/" + row.id + "/verify" })}>Verify</Button> },
-      { key: "assessments", title: "Assessments", create: "Record assessment", columns: [badgeColumn("status", "Status"), { key: "risk", label: "Risk" },
+      { key: "assessments", title: "Assessments", create: "Record assessment", columns: [badgeColumn("result", "Result"), badgeColumn("risk_level", "Risk level"), { key: "risk", label: "Score" },
         { key: "rationale", label: "Rationale" }, { key: "remediation", label: "Remediation" }],
-        fields: [options("mapping_id", "Mapping", data.mappings, "rationale"), options("evidence_id", "Evidence", data.evidence, "description", true),
-          { name: "status", label: "Status", values: choice("PASS", "PARTIAL", "FAIL") }, field("risk", "Risk score", "number"),
+        fields: [options("mapping_id", "Mapping", mappings, "label"), options("evidence_id", "Evidence", data.evidence, "description", true),
+          { name: "status", label: "Assessment result", values: choice("COMPLIANT", "PARTIALLY_COMPLIANT", "NON_COMPLIANT") }, field("risk", "Risk score", "number"),
           field("rationale", "Rationale", "textarea"), field("remediation", "Remediation", "textarea")] },
     ];
-    return <><Message mutation={write} />{panels.map(({ key, title, create, fields, columns, action }) => <Panel key={key} title={title}>
+    return <><Message mutation={write} />
+      <Panel title="Control library">
+        {edit && <Form title="Create control" fields={[field("control_id", "Control ID"), ...controlFields]} busy={write.isPending}
+          submit={(form) => write.mutate({ path: "/compliance/controls", body: Object.fromEntries(form) })} />}
+        <Table rows={data.controls} columns={[
+          { key: "control_id", label: "Control ID" }, { key: "name", label: "Name" }, { key: "owner", label: "Owner" },
+          badgeColumn("risk_if_missing", "Risk if missing"), badgeColumn("status", "Status"),
+        ]} action={(row) => <Button variant="outline" onClick={() => setControlId(row.id)}>Open {cell(row.control_id)}</Button>} />
+        {control && <div className="compliance-profile" key={control.id}>
+          <h3>{cell(control.control_id)} · {cell(control.name)}</h3>
+          <dl>{controlFields.map(({ name, label }) => <div key={name}><dt>{label}</dt><dd>{cell(control[name])}</dd></div>)}</dl>
+          {edit && <Form title="Update control" fields={controlFields.map((item) => ({ ...item, defaultValue: cell(control[item.name]) }))}
+            busy={write.isPending} submit={(form) => write.mutate({
+              path: "/compliance/controls/" + control.id, method: "PUT", body: Object.fromEntries(form),
+            })} />}
+        </div>}
+      </Panel>
+      {panels.map(({ key, title, create, fields, columns, action }) => <Panel key={key} title={title}>
       {edit && <Form title={create} fields={fields} busy={write.isPending} submit={(form) => {
         const body: Record<string, unknown> = Object.fromEntries(form);
         if (key === "assessments") { body.risk = Number(body.risk); body.evidence_id ||= null; }
         write.mutate({ path: "/compliance/" + key, body });
       }} />}
-      <Table rows={data[key]} columns={[idColumn, ...columns]} action={edit ? action : undefined} />
+      <Table rows={data[key]} columns={[idColumn, ...columns]} action={key === "mappings" ?
+        (row) => <Button variant="outline" onClick={() => setMappingId(row.id)}>Trace {cell(row.control_code)}</Button> :
+        edit ? action : undefined} />
+      {key === "mappings" && mappingId && <div className="compliance-profile">
+        <h3>Mapping trace</h3>
+        <Read<Trace> path={"/compliance/mappings/" + mappingId} profile={profile}>{(trace) => <MappingTrace trace={trace} />}</Read>
+      </div>}
     </Panel>)}</>;
   }}</Read>;
 }
