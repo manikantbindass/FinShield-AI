@@ -74,7 +74,7 @@ test("opens the control library and traces MFA evidence to its regulation", asyn
   const library = page.locator("section").filter({ has: page.getByRole("heading", { name: "Control library", exact: true }) });
   await library.getByRole("button", { name: "Open AUTH-001" }).click();
   await expect(library.locator("dt").filter({ hasText: /^Implementation guidance$/ })).toBeVisible();
-  await expect(library.getByText("MFA configuration, enrollment export, and a privileged workflow test.")).toBeVisible();
+  await expect(library.locator("dd").filter({ hasText: "MFA configuration, enrollment export, and a privileged workflow test." })).toBeVisible();
   await page.getByRole("button", { name: "Trace AUTH-001" }).click();
   const trace = page.locator(".compliance-trace");
   await expect(trace.getByRole("heading", { level: 3 })).toHaveText([
