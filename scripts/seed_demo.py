@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
 from apps.api.auth import ROLE_GRANTS
+from apps.api.compliance_schema import add_control
 from apps.api.config import settings
 from apps.api.db import add, audit, database, utcnow
 from apps.api.passwords import hasher
+from apps.api.regulatory_change_schema import control_systems, systems
 from ml.datasets.synthetic import identity, records
 from scripts.seed_demo_history import seed_history
 from services.compliance_engine.retrieval import ingest
@@ -51,6 +53,22 @@ def sync_roles(db):
             if pair not in current:
                 add(db, s.role_permissions, role_id=pair[0], permission_id=pair[1])
     return roles
+
+
+def seed_system_inventory(db, org_id, auth_control, log_control):
+    gateway = add(db, systems, org_id=org_id, name="Payment Gateway")
+    mobile = add(db, systems, org_id=org_id, name="Mobile Banking")
+    db.execute(
+        control_systems.insert(),
+        [
+            {"org_id": org_id, "control_id": control, "system_id": system}
+            for control, system in (
+                (auth_control, gateway),
+                (auth_control, mobile),
+                (log_control, gateway),
+            )
+        ],
+    )
 
 
 def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
@@ -104,14 +122,33 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         review_state="APPROVED",
         statement="Require MFA for privileged users of payment systems.",
     )
-    control = add(
+    control = add_control(
         db,
-        s.controls,
         org_id=org_id,
         code="AUTH-001",
         title="Privileged access MFA",
         description="Verify a second authentication factor for payment administrators.",
+        requirement="Strong authentication for privileged and high-risk payment workflows.",
+        implementation_guidance="Require MFA for privileged access and step-up approval for high-risk payments.",
+        evidence_required="MFA configuration, enrollment export, and a privileged workflow test.",
+        risk_if_missing="HIGH",
+        owner="Identity and Access Management",
+        status="ACTIVE",
     )
+    logging_control = add_control(
+        db,
+        org_id=org_id,
+        code="LOG-001",
+        title="Authentication audit trail",
+        description="Collect authentication events for privileged payment workflows.",
+        requirement="Trace privileged authentication and approvals.",
+        implementation_guidance="Send successful and failed privileged sign-ins to the audit collector.",
+        evidence_required="Collector configuration and redacted sample authentication events.",
+        risk_if_missing="HIGH",
+        owner="Security Operations",
+        status="DRAFT",
+    )
+    seed_system_inventory(db, org_id, control, logging_control)
     mapping = add(
         db,
         s.control_mappings,
@@ -125,8 +162,8 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         s.evidence,
         org_id=org_id,
         mapping_id=mapping,
-        description="Synthetic enrollment report covers standard privileged accounts.",
-        reference="demo://evidence/mfa-enrollment",
+        description="Synthetic MFA configuration covers standard privileged accounts.",
+        reference="demo://evidence/mfa-configuration",
         verified=True,
     )
     add(
@@ -139,7 +176,7 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         status="PARTIAL",
         risk=61,
         rationale="Emergency accounts lack evidence.",
-        remediation="Review second-factor enrollment for emergency accounts.",
+        remediation="Expand MFA coverage to identified privileged and high-risk workflows.",
     )
     model = add(db, s.models, org_id=org_id, name="FinShield fraud benchmark")
     add(

@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
-from apps.api import analytics, auth, cases, governance, regulatory
+from apps.api import analytics, auth, cases, compliance, governance, regulatory
 from apps.api.config import settings
 from apps.api.db import database
 from apps.api.telemetry import instrument_requests, telemetry_lifespan, trace_provider
@@ -82,6 +82,7 @@ def create_app():
         analytics.router,
         cases.router,
         regulatory.router,
+        compliance.router,
         governance.router,
     ):
         app.include_router(router, prefix=API_PREFIX)

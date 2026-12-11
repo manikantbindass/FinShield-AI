@@ -1,16 +1,19 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
 from apps.api.analytics import mapping_rows, one
 from apps.api.auth import Principal, require
+from apps.api.config import settings
 from apps.api.db import add, audit, session, utcnow
-from services.ai_engine.investigation import investigation
+from services.ai_engine.investigation import explain, investigation
+from services.ai_engine.prioritization import prioritize
 
 router = APIRouter(tags=["case management"])
 
@@ -18,6 +21,15 @@ router = APIRouter(tags=["case management"])
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
     decision: Literal["APPROVED", "REJECTED"]
+    approved_action_ids: list[Annotated[str, Field(min_length=1, max_length=60)]] = Field(
+        default_factory=list,
+        max_length=5,
+    )
+
+
+class DraftOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    use_provider: bool = False
 
 
 @router.get("/incidents")
@@ -46,39 +58,96 @@ def investigations(
     )
 
 
-@router.post("/incidents/{identifier}/investigation", status_code=201)
-def investigate(
+@router.get("/investigations/{identifier}")
+def investigation_report(
     identifier: UUID,
-    actor: Principal = Depends(require("investigation:write")),
+    actor: Principal = Depends(require("investigation:read")),
     db: Session = Depends(session),
 ):
-    incident = one(db, s.incidents, actor.org_id, identifier, lock=True)
-    if incident["state"] == "CLOSED":
-        raise HTTPException(409, "Incident is closed")
-    existing = (
+    report = one(db, s.investigations, actor.org_id, identifier)
+    log = s.audit_logs
+    decision = (
+        db.scalar(
+            select(log.c.details)
+            .where(
+                log.c.org_id == actor.org_id,
+                log.c.subject_id == identifier,
+                log.c.action == "investigation.review",
+            )
+            .order_by(log.c.created_at.desc(), log.c.id)
+            .limit(1)
+        )
+        or {}
+    )
+    return {**report, "approved_action_ids": decision.get("approved_action_ids", [])}
+
+
+def pending_report(db, org_id, incident_id):
+    return (
         db.execute(
             select(s.investigations.c.id, s.investigations.c.report).where(
-                s.investigations.c.incident_id == identifier,
-                s.investigations.c.org_id == actor.org_id,
+                s.investigations.c.incident_id == incident_id,
+                s.investigations.c.org_id == org_id,
                 s.investigations.c.review_state == "PENDING",
             )
         )
         .mappings()
         .first()
     )
+
+
+@router.post("/incidents/{identifier}/investigation", status_code=201)
+def investigate(
+    identifier: UUID,
+    body: DraftOptions | None = None,
+    actor: Principal = Depends(require("investigation:write")),
+    db: Session = Depends(session),
+):
+    incident = one(db, s.incidents, actor.org_id, identifier)
+    if incident["state"] == "CLOSED":
+        raise HTTPException(409, "Incident is closed")
+    existing = pending_report(db, actor.org_id, identifier)
     if existing:
         return dict(existing)
     report = investigation(db, actor.org_id, identifier)
-    report_id = add(
-        db,
-        s.investigations,
-        org_id=actor.org_id,
-        incident_id=identifier,
-        author_id=actor.id,
-        report=report,
-    )
+    db.rollback()
+    if report is None:
+        raise HTTPException(404, "Record not found")
+    use_provider = bool(body and body.use_provider)
+    ranked = prioritize(settings(), report["findings"]) if use_provider else None
+    explain(report, ranked)
+
+    incident = one(db, s.incidents, actor.org_id, identifier, lock=True)
+    if incident["state"] == "CLOSED":
+        raise HTTPException(409, "Incident is closed")
+    existing = pending_report(db, actor.org_id, identifier)
+    if existing:
+        return dict(existing)
+    try:
+        report_id = add(
+            db,
+            s.investigations,
+            org_id=actor.org_id,
+            incident_id=identifier,
+            author_id=actor.id,
+            report=report,
+        )
+    except IntegrityError as exc:
+        db.rollback()
+        existing = pending_report(db, actor.org_id, identifier)
+        if existing:
+            return dict(existing)
+        raise HTTPException(409, "The incident changed while drafting the report") from exc
     db.execute(update(s.incidents).where(s.incidents.c.id == identifier).values(state="REVIEWING"))
-    audit(db, actor.org_id, actor.id, "investigation.draft", report_id)
+    audit(
+        db,
+        actor.org_id,
+        actor.id,
+        "investigation.draft",
+        report_id,
+        provider_requested=use_provider,
+        narrative_source=report["narrative"]["source"],
+    )
     db.commit()
     return {"id": report_id, "report": report}
 
@@ -97,15 +166,27 @@ def review(
         raise HTTPException(403, "A different user must review the report")
     if report["review_state"] != "PENDING":
         raise HTTPException(409, "Report was already reviewed")
-    db.execute(
+    available = {
+        item["id"] for item in report["report"].get("action_plan", []) if item["impact"] == "high"
+    }
+    approved = set(body.approved_action_ids)
+    if approved and (
+        body.decision != "APPROVED"
+        or not approved <= available
+        or len(approved) != len(body.approved_action_ids)
+    ):
+        raise HTTPException(422, "Approve only proposed high-impact actions on an approved report")
+    changed = db.execute(
         update(s.investigations)
-        .where(s.investigations.c.id == identifier)
+        .where(s.investigations.c.id == identifier, s.investigations.c.review_state == "PENDING")
         .values(
             review_state=body.decision,
             reviewer_id=actor.id,
             reviewed_at=utcnow(),
         )
     )
+    if not changed.rowcount:
+        raise HTTPException(409, "Report was already reviewed")
     db.execute(
         update(s.incidents)
         .where(s.incidents.c.id == report["incident_id"])
@@ -113,7 +194,15 @@ def review(
             state="CLOSED" if body.decision == "APPROVED" else "OPEN",
         )
     )
-    audit(db, actor.org_id, actor.id, "investigation.review", identifier, decision=body.decision)
+    audit(
+        db,
+        actor.org_id,
+        actor.id,
+        "investigation.review",
+        identifier,
+        decision=body.decision,
+        approved_action_ids=sorted(approved),
+    )
     db.commit()
     return {"review_state": body.decision}
 

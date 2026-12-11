@@ -50,9 +50,9 @@ For local Python/Node development, testing, and dependency updates, see [Develop
 | --- | --- |
 | Fraud intelligence | Transaction list, risk scores, contributing factors, synthetic model comparison, and human model approval |
 | Transfer networks | Neo4j account projection, React Flow explorer, components, centrality, communities, transfer motifs, and shared infrastructure |
-| Investigation | Incident timeline, associated transfers, evidence identifiers, recommended analyst actions, and separate review |
-| Regulatory intelligence | UTF-8 and text-PDF ingestion, tenant-scoped vector retrieval, source passages, and abstention |
-| Compliance | Requirement approval, technical control mapping, evidence verification, assessment, risk, and remediation |
+| Investigation | Evidence-linked incident reports, optional model prioritization, and separate human review. [Investigation assistant](docs/investigation-assistant.md) |
+| Regulatory intelligence | Text, HTML, and text-PDF ingestion, source metadata, tenant-scoped vector retrieval, excerpt citations, and abstention |
+| Compliance | Editable control library, source-linked mappings, verified evidence, assessment, remediation, and system inventory |
 | Cyber risk | Defensive analysis of authentication, endpoint, credential, and privilege-change signals |
 | Operations | Alerts, aggregate JSON reports, identity administration, model review history, audit records, metrics, and tracing |
 
@@ -80,7 +80,7 @@ flowchart LR
   O --> D[Grafana and trace collector]
 ```
 
-[Architecture](docs/architecture.md) · [Database](docs/database.md) · [Development](docs/development.md) · [Deployment](docs/deployment.md) · [Permissions](docs/permissions.md) · [Regulatory ingestion](regulatory/ingestion/README.md) · [Model governance](docs/model-governance.md) · [Branding](docs/branding.md)
+[Architecture](docs/architecture.md) · [Database](docs/database.md) · [Graph fraud intelligence](docs/graph-fraud.md) · [Development](docs/development.md) · [Deployment](docs/deployment.md) · [Permissions](docs/permissions.md) · [Regulatory ingestion](regulatory/ingestion/README.md) · [Regulatory changes](docs/regulatory-changes.md) · [Control mapping](docs/compliance.md) · [Model governance](docs/model-governance.md) · [Branding](docs/branding.md)
 
 ## Project scope
 

@@ -43,9 +43,117 @@ test("returns cited evidence and respects source abstention", async ({ page }) =
   await question.fill("What does the payment security standard say about privileged authentication?");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByText("Synthetic payment security standard · Synthetic")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Source citation 1" })).toHaveAttribute("href", /^#regulatory-source-/);
   await question.fill("Quantum livestock harvest greenhouse");
   await page.getByRole("button", { name: "Search", exact: true }).click();
   await expect(page.getByText("Insufficient evidence in indexed sources.")).toBeVisible();
+});
+
+test("indexes HTML guidance and opens its cited passage", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Regulatory Intelligence", exact: true }).click();
+  await page.locator("summary").filter({ hasText: /^Index a document$/ }).click();
+  await page.getByLabel("Document category").selectOption("SYNTHETIC");
+  await page.getByLabel("Public HTTPS source").fill("https://example.invalid/browser-fixture");
+  await page.getByLabel("Document file").setInputFiles({ name: "guidance.html", mimeType: "text/html", buffer: Buffer.from(
+    '<html><head><title>Browser guidance fixture</title><meta name="dc.publisher" content="FinShield Fixture"><meta name="dc.date.issued" content="2025-04-12"></head><body><p>Synthetic operators must verify signed processing receipts.</p></body></html>',
+  ) });
+  await page.locator("form").filter({ has: page.getByLabel("Document file") })
+    .getByRole("button", { name: "Index a document", exact: true }).click();
+  await expect(page.getByText("Document indexed.")).toBeVisible();
+  await page.getByLabel("Filter source category").selectOption("SYNTHETIC");
+  await page.getByLabel("Regulatory question").fill("Must synthetic operators verify signed processing receipts?");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText("Browser guidance fixture · Synthetic")).toBeVisible();
+  await page.getByRole("button", { name: "Read indexed passages" }).click();
+  await expect(page.getByRole("heading", { name: "Requirement candidates" })).toBeVisible();
+  await expect(page.getByText("Synthetic operators must verify signed processing receipts.", { exact: true }).first()).toBeVisible();
+});
+
+test("reports regulatory changes and their affected systems after upload", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Regulatory Intelligence", exact: true }).click();
+  await page.locator("summary").filter({ hasText: /^Index a document$/ }).click();
+  await page.getByLabel("Document category").selectOption("SYNTHETIC");
+  await page.getByLabel("Public HTTPS source").fill("https://example.invalid/synthetic-controls-revision");
+  await page.getByLabel("Document file").setInputFiles("../../regulatory/documents/synthetic-payment-controls-revision.txt");
+  await page.locator("form").filter({ has: page.getByLabel("Document file") })
+    .getByRole("button", { name: "Index a document", exact: true }).click();
+  const report = page.getByRole("article", { name: "Compliance impact report" });
+  await expect(report.getByRole("heading", { name: "Regulatory Change Detected" })).toBeVisible();
+  await expect(report.getByText("HIGH", { exact: true })).toBeVisible();
+  await expect(report.getByText("Payment Gateway", { exact: true })).toBeVisible();
+  await expect(report.getByText("Mobile Banking", { exact: true })).toBeVisible();
+  await expect(report.getByRole("heading", { name: "Recommended Actions" })).toBeVisible();
+  await expect(report.locator("blockquote").filter({ hasText: "must use phishing-resistant multi-factor authentication" })).toBeVisible();
+});
+
+test("opens the control library and traces MFA evidence to its regulation", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Compliance", exact: true }).click();
+  const library = page.locator("section").filter({ has: page.getByRole("heading", { name: "Control library", exact: true }) });
+  await library.getByRole("button", { name: "Open AUTH-001" }).click();
+  await expect(library.locator("dt").filter({ hasText: /^Implementation guidance$/ })).toBeVisible();
+  await expect(library.locator("dd").filter({ hasText: "MFA configuration, enrollment export, and a privileged workflow test." })).toBeVisible();
+  await page.getByRole("button", { name: "Trace AUTH-001" }).click();
+  const trace = page.locator(".compliance-trace");
+  await expect(trace.getByRole("heading", { level: 3 })).toHaveText([
+    "Regulation", "Requirement", "Control", "Evidence", "Assessment", "Risk", "Remediation",
+  ]);
+  await expect(trace.getByText("PARTIALLY COMPLIANT", { exact: true })).toBeVisible();
+  await expect(trace.getByText("HIGH", { exact: true })).toBeVisible();
+  await expect(trace.getByText("Expand MFA coverage to identified privileged and high-risk workflows.")).toBeVisible();
+  await trace.getByText("Read source passage", { exact: true }).click();
+  await expect(trace.locator("blockquote")).toBeVisible();
+});
+
+test("traces graph signals to accounts and linked entities", async ({ page }) => {
+  await page.getByRole("link", { name: "Risk Networks" }).click();
+  await expect(page.getByLabel("Account transfer network")).toBeVisible();
+  const overview = await (await page.request.get("/api/v1/graph")).json();
+  if (process.env.CI) expect(overview.projection).toBe("neo4j");
+  expect(overview.signal_counts["shared device"]).toBeGreaterThan(0);
+
+  await page.getByLabel("Pattern type").selectOption("shared device");
+  await page.getByRole("list", { name: "Fraud signals" }).getByRole("button").first().click();
+  const pattern = page.getByLabel("Selected pattern");
+  await expect(pattern).toBeVisible();
+  await pattern.getByRole("button", { name: /^Explore / }).click();
+  await expect(page.getByLabel("Account entity graph")).toBeVisible();
+  await expect(page.getByLabel("Focused account metrics")).toContainText("Shared entity");
+  const legend = page.getByRole("list", { name: "Entity types" });
+  await expect(legend.getByText("Device", { exact: true })).toBeVisible();
+  await expect(legend.getByText("IP address", { exact: true })).toBeVisible();
+  const inspector = page.getByLabel("Inspect entity");
+  const transfer = await inspector.locator('option[value^="transaction:"]').first().getAttribute("value");
+  expect(transfer).toBeTruthy();
+  await inspector.selectOption(transfer!);
+  const relationships = page.getByRole("list", { name: "Selected entity relationships" });
+  await expect(relationships.getByText("Outgoing · Paid")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
+  await page.getByRole("button", { name: "Back to overview" }).click();
+  await expect(page.getByLabel("Account transfer network")).toBeVisible();
+});
+
+test("generates an evidence-linked investigation from an incident ID", async ({ page }) => {
+  const incidents: { id: string; state: string; severity: string }[] =
+    await (await page.request.get("/api/v1/incidents")).json();
+  const incident = incidents.find((item) => item.state === "OPEN" && item.severity === "CRITICAL");
+  expect(incident).toBeTruthy();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Investigations", exact: true }).click();
+  await page.getByLabel("Incident ID", { exact: true }).fill(incident!.id);
+  await page.getByRole("button", { name: "Generate report" }).click();
+  const report = page.getByRole("article", { name: "Investigation report" });
+  await expect(report).toBeVisible();
+  await expect(report.getByRole("heading", { level: 3 })).toHaveText([
+    "Executive Summary", "Incident Timeline", "Affected Entities", "Transaction Analysis", "Graph Analysis",
+    "Risk Factors", "Evidence", "Recommended Actions", "Confidence", "Limitations",
+  ]);
+  await expect(report.getByText("Human approval required", { exact: true })).toBeVisible();
+  await expect(report.getByRole("button", { name: "Approve report" })).toHaveCount(0);
+  const citation = report.getByRole("link", { name: /^risk factor / }).first();
+  await expect(citation).toHaveAttribute("href", /^#evidence-risk_factor:/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
 });
 
 test("mobile navigation and logout", async ({ page }) => {

@@ -15,7 +15,8 @@ from apps.api.auth import Principal, require
 from apps.api.config import settings
 from apps.api.db import add, audit, session, utcnow
 from services.fraud_engine.scoring import FraudFeatures, artifact_content, load_model, score_fraud
-from services.graph_engine.graph import network
+from services.graph_engine.detail import account_network
+from services.graph_engine.graph import ProjectionError, network
 from services.risk_engine.cyber import CyberSignals, score_event
 from services.risk_engine.persistence import persist_score
 
@@ -424,8 +425,37 @@ def score_cyber(
 
 
 @router.get("/graph")
-def graph(actor: Principal = Depends(require("graph:read")), db: Session = Depends(session)):
+def graph(
+    actor: Principal = Depends(require("graph:read")),
+    db: Session = Depends(session),
+    days: int | None = Query(None, ge=1, le=90),
+):
+    since = utcnow() - timedelta(days=days) if days is not None else None
     try:
-        return network(db, actor.org_id)
-    except (DriverError, Neo4jError) as exc:
+        return network(db, actor.org_id, since=since)
+    except (DriverError, Neo4jError, ProjectionError) as exc:
         raise HTTPException(503, "Graph datastore unavailable") from exc
+
+
+@router.get("/graph/accounts/{identifier}")
+def graph_account(
+    identifier: UUID,
+    actor: Principal = Depends(require("graph:read")),
+    db: Session = Depends(session),
+    days: int | None = Query(None, ge=1, le=90),
+    device_id: UUID | None = None,
+    ip_id: UUID | None = None,
+):
+    if device_id is not None and ip_id is not None:
+        raise HTTPException(422, "Select one shared entity")
+    account = one(db, s.accounts, actor.org_id, identifier)
+    since = utcnow() - timedelta(days=days) if days is not None else None
+    try:
+        result = account_network(
+            db, actor.org_id, account, since=since, device_id=device_id, ip_id=ip_id
+        )
+    except (DriverError, Neo4jError, ProjectionError) as exc:
+        raise HTTPException(503, "Graph datastore unavailable") from exc
+    if result is None:
+        raise HTTPException(404, "Shared entity has no matching transfers for this account")
+    return result
