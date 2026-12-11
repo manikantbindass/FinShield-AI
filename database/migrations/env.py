@@ -4,10 +4,17 @@ from apps.api.compliance_schema import metadata as compliance_metadata
 from apps.api.config import settings
 from apps.api.db import database
 from apps.api.iam_schema_v1 import metadata as iam_metadata
+from apps.api.regulatory_change_schema import metadata as change_metadata
 from apps.api.regulatory_schema_v1 import metadata as regulatory_metadata
 from apps.api.schema_v3 import metadata as workspace_metadata
 
-metadata = [workspace_metadata, iam_metadata, regulatory_metadata, compliance_metadata]
+metadata = [
+    workspace_metadata,
+    iam_metadata,
+    regulatory_metadata,
+    compliance_metadata,
+    change_metadata,
+]
 
 
 def sqlite_objects(obj, _name, type_, _reflected, _compare_to):

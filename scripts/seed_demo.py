@@ -14,6 +14,7 @@ from apps.api.compliance_schema import add_control
 from apps.api.config import settings
 from apps.api.db import add, audit, database, utcnow
 from apps.api.passwords import hasher
+from apps.api.regulatory_change_schema import control_systems, systems
 from ml.datasets.synthetic import identity, records
 from scripts.seed_demo_history import seed_history
 from services.compliance_engine.retrieval import ingest
@@ -52,6 +53,22 @@ def sync_roles(db):
             if pair not in current:
                 add(db, s.role_permissions, role_id=pair[0], permission_id=pair[1])
     return roles
+
+
+def seed_system_inventory(db, org_id, auth_control, log_control):
+    gateway = add(db, systems, org_id=org_id, name="Payment Gateway")
+    mobile = add(db, systems, org_id=org_id, name="Mobile Banking")
+    db.execute(
+        control_systems.insert(),
+        [
+            {"org_id": org_id, "control_id": control, "system_id": system}
+            for control, system in (
+                (auth_control, gateway),
+                (auth_control, mobile),
+                (log_control, gateway),
+            )
+        ],
+    )
 
 
 def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
@@ -118,7 +135,7 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         owner="Identity and Access Management",
         status="ACTIVE",
     )
-    add_control(
+    logging_control = add_control(
         db,
         org_id=org_id,
         code="LOG-001",
@@ -131,6 +148,7 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         owner="Security Operations",
         status="DRAFT",
     )
+    seed_system_inventory(db, org_id, control, logging_control)
     mapping = add(
         db,
         s.control_mappings,

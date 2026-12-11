@@ -69,6 +69,23 @@ test("indexes HTML guidance and opens its cited passage", async ({ page }) => {
   await expect(page.getByText("Synthetic operators must verify signed processing receipts.", { exact: true }).first()).toBeVisible();
 });
 
+test("reports regulatory changes and their affected systems after upload", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Regulatory Intelligence", exact: true }).click();
+  await page.locator("summary").filter({ hasText: /^Index a document$/ }).click();
+  await page.getByLabel("Document category").selectOption("SYNTHETIC");
+  await page.getByLabel("Public HTTPS source").fill("https://example.invalid/synthetic-controls-revision");
+  await page.getByLabel("Document file").setInputFiles("../../regulatory/documents/synthetic-payment-controls-revision.txt");
+  await page.locator("form").filter({ has: page.getByLabel("Document file") })
+    .getByRole("button", { name: "Index a document", exact: true }).click();
+  const report = page.getByRole("article", { name: "Compliance impact report" });
+  await expect(report.getByRole("heading", { name: "Regulatory Change Detected" })).toBeVisible();
+  await expect(report.getByText("HIGH", { exact: true })).toBeVisible();
+  await expect(report.getByText("Payment Gateway", { exact: true })).toBeVisible();
+  await expect(report.getByText("Mobile Banking", { exact: true })).toBeVisible();
+  await expect(report.getByRole("heading", { name: "Recommended Actions" })).toBeVisible();
+  await expect(report.locator("blockquote").filter({ hasText: "must use phishing-resistant multi-factor authentication" })).toBeVisible();
+});
+
 test("opens the control library and traces MFA evidence to its regulation", async ({ page }) => {
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Compliance", exact: true }).click();
   const library = page.locator("section").filter({ has: page.getByRole("heading", { name: "Control library", exact: true }) });

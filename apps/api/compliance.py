@@ -12,6 +12,7 @@ from apps.api.analytics import mapping_rows, one
 from apps.api.auth import Principal, require
 from apps.api.compliance_schema import PROFILE_FIELDS, add_control, control_profiles
 from apps.api.db import add, audit, session
+from apps.api.regulatory_change_schema import control_systems, systems
 from apps.api.request_models import StrictInput, Text
 from services.fraud_engine.scoring import risk_level
 
@@ -49,6 +50,15 @@ class Mapping(StrictInput):
     requirement_id: UUID
     control_id: UUID
     rationale: Text
+
+
+class System(StrictInput):
+    name: Annotated[str, Field(min_length=2, max_length=120)]
+
+
+class ControlSystem(StrictInput):
+    control_id: UUID
+    system_id: UUID
 
 
 class Evidence(StrictInput):
@@ -139,6 +149,22 @@ def catalog(actor: Principal = Depends(require("compliance:read")), db: Session 
         "mappings": mapping_rows(db, relationships),
         "evidence": recent(s.evidence),
         "assessments": [assessed(row) for row in recent(s.compliance_assessments)],
+        "systems": mapping_rows(
+            db, select(systems).where(systems.c.org_id == actor.org_id).order_by(systems.c.name)
+        ),
+        "control_systems": mapping_rows(
+            db,
+            select(
+                control_systems.c.control_id,
+                control_systems.c.system_id,
+                s.controls.c.code.label("control_code"),
+                systems.c.name.label("system_name"),
+            )
+            .join(s.controls, s.controls.c.id == control_systems.c.control_id)
+            .join(systems, systems.c.id == control_systems.c.system_id)
+            .where(control_systems.c.org_id == actor.org_id)
+            .order_by(s.controls.c.code, systems.c.name),
+        ),
     }
 
 
@@ -269,6 +295,40 @@ def create_mapping(
         raise HTTPException(409, "Requirement must be approved before mapping")
     one(db, s.controls, actor.org_id, body.control_id)
     return save(db, actor, s.control_mappings, "control.map", **body.model_dump())
+
+
+@router.post("/compliance/systems", status_code=201)
+def register_system(
+    body: System,
+    actor: Principal = Depends(require("compliance:write")),
+    db: Session = Depends(session),
+):
+    return save(db, actor, systems, "compliance.system.register", name=body.name)
+
+
+@router.post("/compliance/control-systems", status_code=201)
+def link_system(
+    body: ControlSystem,
+    actor: Principal = Depends(require("compliance:write")),
+    db: Session = Depends(session),
+):
+    one(db, s.controls, actor.org_id, body.control_id)
+    one(db, systems, actor.org_id, body.system_id)
+    try:
+        db.execute(control_systems.insert().values(org_id=actor.org_id, **body.model_dump()))
+        audit(
+            db,
+            actor.org_id,
+            actor.id,
+            "compliance.system.link",
+            body.control_id,
+            system_id=str(body.system_id),
+        )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, "System is already linked to this control") from exc
+    return body.model_dump()
 
 
 @router.post("/compliance/evidence", status_code=201)

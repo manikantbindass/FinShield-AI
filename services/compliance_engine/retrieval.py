@@ -7,7 +7,9 @@ from sqlalchemy import select
 
 from apps.api import schema_v1 as s
 from apps.api.db import add
+from apps.api.regulatory_change_schema import change_reports
 from apps.api.regulatory_schema_v1 import document_metadata
+from services.compliance_engine.change_impact import find_predecessor, record_impact
 from services.compliance_engine.grounding import CURRENT, supported_excerpt
 from services.document_engine.metadata import source_metadata
 from services.document_engine.parsing import read_document
@@ -56,8 +58,15 @@ def embed(text):
     return [weight / norm for weight in vector]
 
 
-def ingest(db, org_id, data, media, **metadata):
+def ingest(db, org_id, data, media, *, previous_regulation_id=None, **metadata):
     parsed = read_document(data, media)
+    if db.bind.dialect.name == "postgresql":
+        # Serialize predecessor selection and ingestion within the same workspace.
+        db.execute(
+            select(s.organizations.c.id)
+            .where(s.organizations.c.id == org_id)
+            .with_for_update(key_share=True)
+        ).scalar_one()
     found = db.execute(
         select(s.regulations.c.id).where(
             s.regulations.c.org_id == org_id,
@@ -65,8 +74,34 @@ def ingest(db, org_id, data, media, **metadata):
         )
     ).scalar_one_or_none()
     if found:
+        if previous_regulation_id is not None:
+            report = db.execute(
+                select(change_reports.c.previous_regulation_id).where(
+                    change_reports.c.org_id == org_id, change_reports.c.regulation_id == found
+                )
+            ).first()
+            if report and report.previous_regulation_id:
+                if report.previous_regulation_id != previous_regulation_id:
+                    raise ValueError("This edition already has a recorded predecessor")
+                return found, 0
+            existing = (
+                db.execute(select(s.regulations).where(s.regulations.c.id == found))
+                .mappings()
+                .one()
+            )
+            previous, basis = find_predecessor(
+                db, org_id, existing, {}, previous_regulation_id, existing=True
+            )
+            if report:
+                db.execute(
+                    change_reports.delete().where(
+                        change_reports.c.org_id == org_id, change_reports.c.regulation_id == found
+                    )
+                )
+            record_impact(db, org_id, found, previous, basis)
         return found, 0
     document, classification = source_metadata(parsed, **metadata)
+    previous, basis = find_predecessor(db, org_id, document, classification, previous_regulation_id)
     doc_id = add(db, s.regulations, org_id=org_id, sha256=parsed.digest, **document)
     db.execute(
         document_metadata.insert().values(regulation_id=doc_id, media_type=media, **classification)
@@ -84,6 +119,7 @@ def ingest(db, org_id, data, media, **metadata):
             for index, passage in enumerate(parsed.passages, 1)
         ],
     )
+    record_impact(db, org_id, doc_id, previous, basis)
     return doc_id, len(parsed.passages)
 
 

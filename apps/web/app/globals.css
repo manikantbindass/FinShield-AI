@@ -158,6 +158,17 @@ textarea { min-height: 64px; resize: vertical; }
 .compliance-trace a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
 .compliance-trace a svg { display: inline; }
 .compliance-trace blockquote { margin: 8px 0; padding: 8px 12px; background: var(--canvas); white-space: pre-wrap; }
+.impact-report h4 { font-size: 14px; font-weight: 650; margin: 14px 0 6px; }
+.impact-report h5 { font-size: 13px; font-weight: 650; margin: 0 0 6px; }
+.impact-report p { margin: 4px 0; color: var(--muted); }
+.impact-report a { color: var(--blue); text-decoration: underline; text-underline-offset: 2px; }
+.impact-report a svg { display: inline; }
+.impact-report ul { list-style: disc; padding-inline-start: 20px; }
+.impact-report small { display: block; color: var(--muted); margin-bottom: 3px; }
+.impact-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 10px 18px; }
+.impact-differences { display: grid; list-style: none; padding: 0; gap: 10px; margin-top: 10px; }
+.impact-differences li { scroll-margin-top: 85px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.impact-differences blockquote { margin: 0; padding: 8px 12px; border-inline-start: 2px solid var(--gold); background: var(--canvas); white-space: pre-wrap; }
 .regulatory-sources li { scroll-margin-top: 90px; padding: 6px; }
 .regulatory-sources li:target { outline: 2px solid #b4873b; border-radius: 5px; }
 .regulatory-passage-link { font-size: 0.8rem; }

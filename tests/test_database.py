@@ -85,6 +85,7 @@ def test_upgrade_preserves_rows_and_reseeding_is_idempotent(deployment, monkeypa
             legacy.setattr(seed_demo, "seed_history", lambda *_: None)
             legacy.setattr(seed_demo, "ingest", seed_legacy_document)
             legacy.setattr(seed_demo, "add_control", seed_legacy_control)
+            legacy.setattr(seed_demo, "seed_system_inventory", lambda *_: None)
             org = seed_demo.seed(db, EMAIL, password_hash, customers=28, count=220)
             account = db.execute(select(s.users).where(s.users.c.email == EMAIL)).mappings().one()
             transfer = db.execute(select(s.transactions).limit(1)).mappings().one()

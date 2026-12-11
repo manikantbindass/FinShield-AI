@@ -184,6 +184,68 @@ type Retrieval = { answer: string; sources: { id: string; title: string; publish
   published_on: string; source_url: string; synthetic: boolean; content: string; document_kind: string | null;
   document_number: string | null; regulation_id: string }[] };
 
+type Edition = { title: string; published_on: string; source_url: string; synthetic: boolean };
+type ChangedPassage = { page: number | null; position: number; text: string };
+type ChangeImpact = {
+  status: "BASELINE" | "UNCHANGED" | "CHANGED";
+  severity: string;
+  comparison_basis: string;
+  previous_edition: Edition | null;
+  new_edition: Edition;
+  change_count: number;
+  obligation_change_count: number;
+  changes: { number: number; type: string; before: ChangedPassage | null; after: ChangedPassage | null; obligation_change: boolean }[];
+  affected_requirements: { id: string; statement: string; change_number: number; source: ChangedPassage }[];
+  affected_controls: { id: string; code: string; name: string; owner: string | null }[];
+  affected_systems: { id: string; name: string; control_codes: string[] }[];
+  recommended_actions: string[];
+};
+
+function EditionReference({ edition }: { edition: Edition }) {
+  return <>{edition.synthetic ? <strong>{edition.title} · Synthetic</strong> :
+    <a href={edition.source_url} target="_blank" rel="noreferrer">{edition.title} <ExternalLink size={13} /></a>} · {edition.published_on}</>;
+}
+
+function ChangeReport({ impact }: { impact: ChangeImpact }) {
+  const title = { CHANGED: "Regulatory Change Detected", UNCHANGED: "No content changes detected", BASELINE: "Baseline edition" }[impact.status];
+  return <article className="compliance-profile impact-report" aria-label="Compliance impact report">
+    <div className="panel-head"><h3>{title}</h3>
+      {impact.status === "CHANGED" && <span>Severity <Badge value={impact.severity} /></span>}</div>
+    <p>New edition · <EditionReference edition={impact.new_edition} /></p>
+    {impact.previous_edition && <p>Previous edition · <EditionReference edition={impact.previous_edition} /></p>}
+    {impact.comparison_basis === "AMBIGUOUS" && <p>More than one predecessor matched. Select the correct earlier edition when uploading this file again.</p>}
+    {impact.status === "CHANGED" && <>
+      <div className="impact-columns">
+        <section><h4>Affected Controls</h4>{impact.affected_controls.length ? <ul>{impact.affected_controls.map((control) =>
+          <li key={control.id}><strong>{control.code}</strong> · {control.name}{control.owner && <small>{control.owner}</small>}</li>)}</ul> :
+          <p>No approved controls could be linked to the changed passages.</p>}</section>
+        <section><h4>Affected Systems</h4>{impact.affected_systems.length ? <ul>{impact.affected_systems.map((system) =>
+          <li key={system.id}><strong>{system.name}</strong><small>{system.control_codes.join(", ")}</small></li>)}</ul> :
+          <p>No systems are linked to the affected controls.</p>}</section>
+      </div>
+      <h4>Affected Requirements</h4>{impact.obligation_change_count > 0 ? <ul>{impact.changes.filter((change) => change.obligation_change).map((change) =>
+        <li key={change.number}><a href={"#regulatory-change-" + change.number}>Change {change.number} · {change.type.toLowerCase()} obligation text</a></li>)}</ul> :
+        <p>No change in explicit obligation wording was detected.</p>}
+      {impact.affected_requirements.length > 0 && <><h4>Linked Approved Requirements</h4><ul>{impact.affected_requirements.map((requirement) =>
+        <li key={requirement.id}>{requirement.statement} {impact.changes.some((change) => change.number === requirement.change_number) ?
+          <a href={"#regulatory-change-" + requirement.change_number}>Change {requirement.change_number}</a> :
+          <small>Previous edition · Passage {requirement.source.position}</small>}</li>)}</ul></>}
+    </>}
+    {impact.recommended_actions.length > 0 && <><h4>Recommended Actions</h4>
+      <ul>{impact.recommended_actions.map((action) => <li key={action}>{action}</li>)}</ul></>}
+    {impact.changes.length > 0 && <><h4>Source differences</h4>
+      <p>{impact.obligation_change_count} obligation changes · {impact.change_count} total differences
+        {impact.changes.length < impact.change_count && ` · Showing ${impact.changes.length}`}</p>
+      <ol className="impact-differences">{impact.changes.map((change) =>
+        <li key={change.number} id={"regulatory-change-" + change.number}>
+          <h5>Change {change.number} · {change.type.toLowerCase()}{change.obligation_change && " · Obligation"}</h5>
+          <div className="impact-columns">{([["Previous", change.before], ["New", change.after]] as const).map(([edition, passage]) => passage &&
+            <blockquote key={edition}><small>{edition} · Passage {passage.position}{passage.page != null && ` · Page ${passage.page}`}</small>{passage.text}</blockquote>)}</div>
+        </li>)}</ol>
+    </>}
+  </article>;
+}
+
 async function documentPayload(form: FormData) {
   const file = form.get("file");
   if (!(file instanceof File) || !file.size || file.size > 1_500_000) throw new Error("Choose a text, HTML, or PDF file up to 1.5 MB.");
@@ -199,6 +261,7 @@ async function documentPayload(form: FormData) {
   return {
     title: form.get("title") || undefined, publisher: form.get("publisher") || undefined,
     published_on: form.get("published_on") || undefined, document_number: form.get("document_number") || undefined,
+    previous_regulation_id: form.get("previous_regulation_id") || undefined,
     source_url: form.get("source_url"), synthetic: kind === "SYNTHETIC", document_kind: kind, media,
     content_base64: btoa(content),
   };
@@ -207,15 +270,19 @@ async function documentPayload(form: FormData) {
 function Regulatory({ profile }: { profile: Profile }) {
   const client = useQueryClient();
   const [document, setDocument] = useState<string>();
+  const [report, setReport] = useState<string>();
   const draft = useWrite(profile);
   const ask = useMutation({
     mutationFn: (body: { question: string; document_kind?: string }) => api<Retrieval>("/regulatory/query", { method: "POST", body, profile }),
   });
   const upload = useMutation({
-    mutationFn: async (form: FormData) => api("/regulatory/documents", {
+    mutationFn: async (form: FormData) => api<{ id: string; chunks_added: number }>("/regulatory/documents", {
       method: "POST", profile, body: await documentPayload(form),
     }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["data", profile.org_id, "/regulatory/documents"] }),
+    onSuccess: (result, form) => {
+      void client.invalidateQueries({ queryKey: ["data", profile.org_id] });
+      if (result.chunks_added || form.get("previous_regulation_id")) setReport(result.id);
+    },
   });
   return <>
     <Panel title="Search the source library" description="Answers quote indexed passages and cite their source.">
@@ -251,21 +318,32 @@ function Regulatory({ profile }: { profile: Profile }) {
       </div>}
     </Panel>
     <Panel title="Indexed documents">
+      <Read<Row[]> path="/regulatory/documents" profile={profile}>{(rows) => <>
       {profile.permissions.includes("regulatory:write") && <Form title="Index a document" busy={upload.isPending} submit={(form) => upload.mutate(form)}
         fields={[{ name: "source_url", label: "Public HTTPS source", kind: "url" },
           { name: "document_kind", label: "Document category", values: kindOptions, optional: true },
           { name: "title", label: "Title override", optional: true }, { name: "publisher", label: "Publisher override", optional: true },
           { name: "published_on", label: "Publication date override", kind: "date", optional: true },
           { name: "document_number", label: "Document number override", optional: true },
+          { name: "previous_regulation_id", label: "Previous edition (optional)", optional: true, values: rows.map((row) =>
+            ({ value: row.id, label: cell(row.title) + " · " + cell(row.published_on) })) },
           { name: "file", label: "Document file", kind: "file", accept: ".txt,.htm,.html,.pdf,text/plain,text/html,application/pdf" }]} />}
       {upload.error && <p className="notice error" role="alert">{upload.error.message}</p>}
       {upload.isSuccess && <p className="notice" role="status">Document indexed.</p>}
-      <Read<Row[]> path="/regulatory/documents" profile={profile}>{(rows) => <Table rows={rows}
+      <Table rows={rows}
         columns={[{ key: "title", label: "Title" }, { key: "publisher", label: "Publisher" }, { key: "published_on", label: "Published" },
           { key: "document_kind", label: "Category", render: (row) => regulatoryKinds[String(row.document_kind)] ?? (row.synthetic ? "Synthetic" : "Unclassified") }]}
-        action={(row) => <Button variant="outline" onClick={() => setDocument(row.id)}>Read passages</Button>} />}</Read>
+        action={(row) => <Button variant="outline" onClick={() => setDocument(row.id)}>Read passages</Button>} />
+      </>}</Read>
       {document && <Read<Row[]> path={"/regulatory/documents/" + document + "/passages"} profile={profile}>{(rows) =>
         <Table rows={rows} columns={[{ key: "id", label: "Passage ID" }, { key: "position", label: "Passage" }, { key: "content", label: "Text" }]} />}</Read>}
+    </Panel>
+    <Panel title="Regulatory changes">
+      <Read<Row[]> path="/regulatory/changes" profile={profile}>{(rows) => <Table rows={rows} columns={[
+        { key: "title", label: "Document" }, { key: "previous_published_on", label: "Previous edition" },
+        { key: "published_on", label: "New edition" }, badgeColumn("status", "Comparison"), badgeColumn("severity", "Severity"),
+      ]} action={(row) => <Button variant="outline" onClick={() => setReport(row.id)}>Open impact report</Button>} />}</Read>
+      {report && <Read<ChangeImpact> path={"/regulatory/changes/" + report} profile={profile}>{(impact) => <ChangeReport impact={impact} />}</Read>}
     </Panel>
     {document && <Panel title="Requirement candidates" description="Review each extracted quotation against its source before drafting a control requirement.">
       <Message mutation={draft} />
@@ -282,7 +360,10 @@ function Regulatory({ profile }: { profile: Profile }) {
   </>;
 }
 
-type Catalog = Record<"requirements" | "controls" | "mappings" | "evidence" | "assessments", Row[]>;
+type Catalog = Record<"requirements" | "controls" | "mappings" | "evidence" | "assessments", Row[]> & {
+  systems: Row[];
+  control_systems: { control_id: string; system_id: string; control_code: string; system_name: string }[];
+};
 const field = (name: string, label: string, kind?: string): ControlField => ({ name, label, kind });
 const options = (name: string, label: string, rows: Row[], key: string, optional = false): ControlField =>
   ({ name, label, optional, values: rows.map((row) => ({ value: row.id, label: String(row[key] || row.id) })) });
@@ -335,7 +416,7 @@ function Compliance({ profile }: { profile: Profile }) {
     const control = data.controls.find((row) => row.id === controlId);
     const controls = data.controls.map((row) => ({ ...row, label: cell(row.control_id) + " · " + cell(row.name) }));
     const mappings = data.mappings.map((row) => ({ ...row, label: cell(row.control_code) + " · " + cell(row.requirement_statement) }));
-    const panels: { key: Exclude<keyof Catalog, "controls">; title: string; create: string; columns: Column[]; fields: ControlField[]; action?: (row: Row) => ReactNode }[] = [
+    const panels: { key: "requirements" | "mappings" | "evidence" | "assessments"; title: string; create: string; columns: Column[]; fields: ControlField[]; action?: (row: Row) => ReactNode }[] = [
       { key: "requirements", title: "Requirements", create: "Draft requirement", columns: [{ key: "statement", label: "Requirement" }, badgeColumn("review_state", "Status")],
         fields: [field("chunk_id", "Indexed passage ID"), field("statement", "Requirement", "textarea")],
         action: (row) => row.review_state === "DRAFT" && <Button variant="outline" onClick={() => write.mutate({ path: "/compliance/requirements/" + row.id + "/approve" })}>Approve</Button> },
@@ -368,6 +449,19 @@ function Compliance({ profile }: { profile: Profile }) {
               path: "/compliance/controls/" + control.id, method: "PUT", body: Object.fromEntries(form),
             })} />}
         </div>}
+      </Panel>
+      <Panel title="Systems" description="Register systems and link the controls that apply to them.">
+        {edit && <>
+          <Form title="Register system" fields={[field("name", "System name")]} busy={write.isPending}
+            submit={(form) => write.mutate({ path: "/compliance/systems", body: Object.fromEntries(form) })} />
+          <Form title="Link control to system" fields={[options("control_id", "Control", controls, "label"), options("system_id", "System", data.systems, "name")]}
+            busy={write.isPending} submit={(form) => write.mutate({ path: "/compliance/control-systems", body: Object.fromEntries(form) })} />
+        </>}
+        <Table rows={data.systems} columns={[
+          { key: "name", label: "System" },
+          { key: "controls", label: "Linked controls", render: (row) =>
+            data.control_systems.filter((link) => link.system_id === row.id).map((link) => link.control_code).join(", ") || "—" },
+        ]} />
       </Panel>
       {panels.map(({ key, title, create, fields, columns, action }) => <Panel key={key} title={title}>
       {edit && <Form title={create} fields={fields} busy={write.isPending} submit={(form) => {
