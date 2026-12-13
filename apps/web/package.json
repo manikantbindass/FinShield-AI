@@ -10,13 +10,13 @@
     "typecheck": "next typegen && node node_modules/typescript-native/bin/tsc --noEmit"
   },
   "dependencies": {
-    "@hookform/resolvers": "^7.0.8",
-    "@radix-ui/react-slot": "^1.2.3",
+    "@hookform/resolvers": "^7.0.12",
+    "@radix-ui/react-slot": "^1.5.1",
     "@tanstack/react-query": "^5.90.0",
     "@xyflow/react": "^13.0.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "lucide-react": "^0.468.0",
+    "lucide-react": "^1.88.0",
     "next": "^16.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
@@ -27,7 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@next/eslint-plugin-next": "16.4.6",
+    "@next/eslint-plugin-next": "16.5.0",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.1.0",
     "@types/node": "^26.6.6",
