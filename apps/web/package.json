@@ -10,7 +10,7 @@
     "typecheck": "next typegen && node node_modules/typescript-native/bin/tsc --noEmit"
   },
   "dependencies": {
-    "@hookform/resolvers": "^7.0.8",
+    "@hookform/resolvers": "^7.0.12",
     "@radix-ui/react-slot": "^1.2.3",
     "@tanstack/react-query": "^5.90.0",
     "@xyflow/react": "^13.0.2",
