@@ -5,13 +5,14 @@ from sys import stdin
 
 from argon2 import Type, extract_parameters
 from argon2.exceptions import InvalidHashError
-from sqlalchemy import insert, select, text
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.orm import Session
 
 from apps.api import schema_v1 as s
 from apps.api.auth import ROLE_GRANTS
 from apps.api.compliance_schema import add_control
 from apps.api.config import settings
+from apps.api.cyber_schema import AssetType, assets
 from apps.api.db import add, audit, database, utcnow
 from apps.api.passwords import hasher
 from apps.api.regulatory_change_schema import control_systems, systems
@@ -71,12 +72,38 @@ def seed_system_inventory(db, org_id, auth_control, log_control):
     )
 
 
+def seed_cyber_assets(db, org_id):
+    names = {
+        AssetType.API: "Payments API",
+        AssetType.SERVER: "Clearing server",
+        AssetType.DATABASE: "Core ledger database",
+        AssetType.PAYMENT_GATEWAY: "Payment Gateway",
+        AssetType.MOBILE_APPLICATION: "Mobile Banking",
+        AssetType.INTERNET_BANKING: "Internet Banking",
+        AssetType.IDENTITY_PROVIDER: "Staff identity provider",
+        AssetType.CLOUD_SERVICE: "Statement archive",
+        AssetType.KUBERNETES_CLUSTER: "Banking services cluster",
+        AssetType.THIRD_PARTY_SERVICE: "Settlement partner",
+    }
+    known = dict(
+        db.execute(
+            select(func.lower(systems.c.name), systems.c.id).where(systems.c.org_id == org_id)
+        ).all()
+    )
+    registered = set(db.scalars(select(assets.c.id).where(assets.c.org_id == org_id)))
+    for kind, name in names.items():
+        identifier = known.get(name.lower()) or add(db, systems, org_id=org_id, name=name)
+        if identifier not in registered:
+            add(db, assets, id=identifier, org_id=org_id, asset_type=kind)
+
+
 def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
     org_id = identity(DEMO_SEED, "org")
     at = at or utcnow()
     if db.get_bind().dialect.name == "postgresql":
         db.execute(text("SELECT pg_advisory_xact_lock(41701)"))
     if db.scalar(select(s.organizations.c.id).where(s.organizations.c.id == org_id)):
+        seed_cyber_assets(db, org_id)
         seed_history(db, org_id, DEMO_SEED, at)
         return org_id
     roles = sync_roles(db)
@@ -149,6 +176,7 @@ def seed(db, email, password_hash, customers=160, count=1440, *, at=None):
         status="DRAFT",
     )
     seed_system_inventory(db, org_id, control, logging_control)
+    seed_cyber_assets(db, org_id)
     mapping = add(
         db,
         s.control_mappings,

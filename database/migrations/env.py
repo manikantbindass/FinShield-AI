@@ -2,6 +2,7 @@ from alembic import context
 
 from apps.api.compliance_schema import metadata as compliance_metadata
 from apps.api.config import settings
+from apps.api.cyber_schema import metadata as cyber_metadata
 from apps.api.db import database
 from apps.api.iam_schema_v1 import metadata as iam_metadata
 from apps.api.regulatory_change_schema import metadata as change_metadata
@@ -14,6 +15,7 @@ metadata = [
     regulatory_metadata,
     compliance_metadata,
     change_metadata,
+    cyber_metadata,
 ]
 
 

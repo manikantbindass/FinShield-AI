@@ -6,6 +6,7 @@ import { ArrowDownToLine, ArrowRight, ExternalLink, Plus, Search } from "lucide-
 import { z } from "zod";
 import { api, type Profile } from "@/lib/api";
 import { Badge, Empty } from "@/components/dashboard";
+import { CyberAssets } from "@/components/cyber-assets";
 import { EntityDiagram, NetworkDiagram, PatternList, type AccountGraph, type Network, type NetworkSignal } from "@/components/network";
 import { InvestigationReportView, type InvestigationReport } from "@/components/investigation-report";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ const descriptions: Record<string, string> = {
   investigations: "Build evidence-based case reports and route them for review.",
   regulatory: "Search indexed guidance and trace answers to source passages.",
   compliance: "Map requirements to controls, verify evidence, and document remediation.",
-  cyber: "Review authentication and endpoint signals from synthetic telemetry.",
+  cyber: "Assess technology assets and review authentication and endpoint events.",
   governance: "Track documented model limitations, review decisions, and mitigations.",
   models: "Inspect fraud model versions, benchmark results, and lifecycle decisions.",
   alerts: "Triage events flagged by the fraud and cyber engines.",
@@ -580,7 +581,7 @@ function NetworkWorkspace({ profile }: { profile: Profile }) {
 function Module({ slug, profile }: { slug: string; profile: Profile }) {
   switch (slug) {
     case "fraud": return <ScoreExplorer key="fraud" profile={profile} fraud />;
-    case "cyber": return <ScoreExplorer key="cyber" profile={profile} fraud={false} />;
+    case "cyber": return <><CyberAssets profile={profile} /><ScoreExplorer key="cyber" profile={profile} fraud={false} /></>;
     case "investigations": return <Investigation profile={profile} />;
     case "regulatory": return <Regulatory profile={profile} />;
     case "compliance": return <Compliance profile={profile} />;
