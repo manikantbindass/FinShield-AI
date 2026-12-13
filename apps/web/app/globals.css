@@ -120,6 +120,33 @@ tbody tr:hover { background: #fbfcfe; }
 .empty .button { margin-top: 8px; }
 .module-stack { display: grid; gap: 14px; }
 .section-panel { padding-bottom: 12px; }
+.asset-layout { border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(260px, 32%) minmax(0, 1fr); }
+.asset-list { max-height: 640px; overflow: auto; border-right: 1px solid var(--line); }
+.asset-list button { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; text-align: left; gap: 7px; padding: 12px 14px; border-bottom: 1px solid var(--line); border-left: 3px solid transparent; font-weight: 650; font-size: 13px; overflow-wrap: anywhere; }
+.asset-list button:hover { background: #f7f9fc; }
+.asset-list button[aria-pressed=true] { border-left-color: var(--blue); background: #edf3fa; }
+.asset-list small { display: block; color: var(--muted); font-size: 11px; font-weight: 450; }
+.asset-review { padding: 18px; min-width: 0; overflow-wrap: anywhere; }
+.asset-heading, .asset-total { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.asset-heading h3 { font-size: 18px; font-weight: 650; }
+.asset-review p, .asset-total h4 { font-size: 13px; }
+.register-asset { margin: 0 16px 16px; }
+.asset-inputs, .asset-result { display: grid; gap: 14px; margin-top: 16px; grid-template-columns: minmax(0, 1fr); }
+.asset-inputs .inline-form { padding: 0; }
+.asset-inputs .button { justify-self: start; }
+.asset-total { padding: 12px 16px; border-radius: 8px; background: #eff4fa; color: var(--blue); }
+.asset-total strong { font-size: 26px; color: var(--ink); }
+.asset-result a { display: inline-flex; align-items: center; gap: 5px; text-decoration: underline; color: var(--blue); }
+.asset-result td, .asset-result th { padding: 7px 9px; }
+.factor-points { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.factor-points meter { display: block; width: 100%; }
+.assessment-choice { margin-top: 14px; }
+.assessment-choice select { border: 1px solid var(--line); border-radius: 7px; padding: 7px; width: 100%; }
+@media (max-width: 860px) {
+  .asset-layout { grid-template-columns: minmax(0, 1fr); }
+  .asset-list { max-height: 190px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .asset-review { padding: 14px; }
+}
 .section-actions { display: flex; gap: 8px; padding: 12px 16px 2px; }
 .short-id { color: #4b5d79; font-size: 12px; }
 .form-disclosure { margin: 6px 16px 12px; }

@@ -156,6 +156,34 @@ test("generates an evidence-linked investigation from an incident ID", async ({ 
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
 });
 
+test("saves and explains cyber risk for a registered asset", async ({ page }) => {
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Cyber Risk", exact: true }).click();
+  const name = "Synthetic API " + Date.now();
+  await page.getByRole("button", { name: "Register asset" }).click();
+  await page.getByLabel("Asset name").fill(name);
+  await page.getByLabel("Asset type").selectOption("API");
+  await page.getByRole("button", { name: "Save asset" }).click();
+  await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  await page.getByLabel("Severity source").selectOption("nvd");
+  await expect(page.getByLabel("CVE ID")).toBeVisible();
+  await page.getByLabel("Severity source").selectOption("internal");
+  for (const [label, value] of [
+    ["Asset criticality", "90"], ["Exploitability", "60"], ["Exposure", "70"],
+    ["Patch age in days", "45"], ["Incidents in 12 months", "2"], ["Dependency risk", "40"],
+    ["Business impact", "90"], ["Vulnerability severity", "5"], ["Evidence reference", "Synthetic review fixture"],
+  ]) await page.getByLabel(label, { exact: true }).fill(value);
+  await page.getByRole("button", { name: "Calculate and save" }).click();
+  const breakdown = page.getByRole("article", { name: "Cyber risk breakdown" });
+  await expect(breakdown.getByText("62", { exact: true })).toBeVisible();
+  await expect(breakdown.getByText("HIGH", { exact: true })).toBeVisible();
+  await expect(breakdown.locator("tbody tr")).toHaveCount(8);
+  await page.reload();
+  await page.getByRole("group", { name: "Asset inventory" }).getByRole("button", { name: new RegExp(name) }).click();
+  await expect(breakdown).toContainText("Synthetic review fixture");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth)).toBe(true);
+});
+
 test("mobile navigation and logout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const openMenu = page.getByRole("button", { name: "Open menu" });

@@ -53,7 +53,7 @@ For local Python/Node development, testing, and dependency updates, see [Develop
 | Investigation | Evidence-linked incident reports, optional model prioritization, and separate human review. [Investigation assistant](docs/investigation-assistant.md) |
 | Regulatory intelligence | Text, HTML, and text-PDF ingestion, source metadata, tenant-scoped vector retrieval, excerpt citations, and abstention |
 | Compliance | Editable control library, source-linked mappings, verified evidence, assessment, remediation, and system inventory |
-| Cyber risk | Defensive analysis of authentication, endpoint, credential, and privilege-change signals |
+| [Cyber risk](docs/cyber-risk.md) | Assess technology assets with eight explainable factors and optional NVD severity records. Review authentication, endpoint, credential, and privilege-change events. |
 | Operations | Alerts, aggregate JSON reports, identity administration, model review history, audit records, metrics, and tracing |
 
 ### Risk overview
